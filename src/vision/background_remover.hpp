@@ -2,10 +2,10 @@
 
 #include "features/background.hpp"
 #include "vision/embedded_models.hpp"
+#include "vision/gpu_failover.hpp"
 
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -43,7 +43,7 @@ public:
     std::string backend_label() const;
 
     // Failed frames in a row before a model is given up or moved to the CPU.
-    static constexpr int kMaxFailures = 15;
+    static constexpr int kMaxFailures = GpuFailover::kMaxFailures;
     // For tests: the next `runs` model runs fail, like after a GPU error.
     void fail_next_runs(int runs) { fail_runs_ = runs; }
 
@@ -54,8 +54,8 @@ private:
     std::unique_ptr<Rvm> rvm_;
     BackgroundPainter painter_;
     PersonMask mask_;
-    int rvm_failures_ = 0, human_seg_failures_ = 0; // in a row
-    std::function<bool(std::string&)> load_human_seg_on_cpu_; // only while PP-HumanSeg uses the GPU
+    int rvm_failures_ = 0; // in a row
+    GpuFailover human_seg_failover_;
     std::chrono::steady_clock::time_point last_failure_{};
     int fail_runs_ = 0;
 

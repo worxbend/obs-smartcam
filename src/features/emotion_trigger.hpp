@@ -30,7 +30,7 @@ struct EmotionState {
     bool enabled = true;
     bool visible = false;
     bool calibrating = false;
-    int emotion_index = 5; // Neutral
+    int emotion_index = kNeutralEmotionIndex;
     std::string emotion = "Neutral";
     std::string emoji = "😐";
     float confidence = 0.0f;

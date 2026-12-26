@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +37,7 @@ public:
                           const unsigned char* bin_mem, size_t bin_size,
                           bool use_vulkan, int cpu_threads, std::string& err, int target_size = 480);
 
+    // On the GPU, detect from one thread at a time: if it keeps failing, the model moves to the CPU.
     std::vector<FaceBox> detect_rgb(const uint8_t* rgb, int width, int height,
                                     float conf_thres = 0.45f, float nms_thres = 0.4f) const;
 
@@ -43,8 +45,14 @@ public:
     std::string model_name() const { return model_name_; }
     std::string backend_label() const { return backend_label_; }
 
+    // For tests: the next `runs` model runs on the GPU fail.
+    void fail_next_runs(int runs);
+
 private:
     void prepare_metadata(FaceModelKind kind, int target_size);
+    // Loads what prepare_metadata() described with `load`, which is kept to repeat it on the CPU.
+    bool load_net(const std::function<bool(std::string&)>& load, bool use_vulkan, int cpu_threads, std::string& err);
+    void unload();
     bool probe_inference() const;
     std::vector<FaceBox> detect_scrfd(const uint8_t* rgb, int width, int height,
                                       float conf_thres, float nms_thres) const;

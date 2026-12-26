@@ -69,31 +69,25 @@ jobs:
             unzip \
             curl
 
-      - name: Cache ncnn source (20261020)
-        id: cache-ncnn
+      - name: Cache ncnn source archive (20261020)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: third_party/ncnn
-          key: ncnn-full-source-20261020
+          path: ncnn-20261020-full-source.zip
+          key: ncnn-zip-20261020
 
-      - name: Fetch ncnn source if not cached
-        if: steps.cache-ncnn.outputs.cache-hit != 'true'
+      # The archive is cached, not the unpacked source, so that every build checks its SHA-256.
+      - name: Fetch, verify and unpack ncnn source
         run: |
           NCNN_URL="https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-full-source.zip"
           NCNN_SHA256="699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988"
-          TMP_ZIP="$(mktemp "${RUNNER_TEMP:-/tmp}/ncnn-20261020.XXXXXX.zip")"
-          TMP_DIR=""
-          trap 'rm -rf -- "${TMP_ZIP}" ${TMP_DIR:+"${TMP_DIR}"}' EXIT
-          mkdir -p third_party
-          TMP_DIR="$(mktemp -d "third_party/.ncnn-20261020.XXXXXX")"
-          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 5 \
-            -o "${TMP_ZIP}" "${NCNN_URL}"
-          printf '%s  %s\n' "${NCNN_SHA256}" "${TMP_ZIP}" | sha256sum -c -
-          unzip -oq "${TMP_ZIP}" -d "${TMP_DIR}"
-          chmod 0755 -- "${TMP_DIR}"
-          rm -rf -- third_party/ncnn
-          mv -- "${TMP_DIR}" third_party/ncnn
-          TMP_DIR=""
+          NCNN_ZIP="ncnn-20261020-full-source.zip"
+          if [[ ! -f "${NCNN_ZIP}" ]]; then
+            curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 5 \
+              -o "${NCNN_ZIP}" "${NCNN_URL}"
+          fi
+          printf '%s  %s\n' "${NCNN_SHA256}" "${NCNN_ZIP}" | sha256sum -c -
+          mkdir -p third_party/ncnn
+          unzip -oq "${NCNN_ZIP}" -d third_party/ncnn
 
       - name: Cache ccache (${{ matrix.arch }})
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

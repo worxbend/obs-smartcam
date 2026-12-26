@@ -865,10 +865,8 @@
   };
   window.addEventListener("resize", onMaskResize);
 
-  let maskRo = null;
   if (maskCanvas && typeof ResizeObserver !== "undefined") {
-    maskRo = new ResizeObserver(onMaskResize);
-    maskRo.observe(maskCanvas);
+    new ResizeObserver(onMaskResize).observe(maskCanvas);
   }
 
   function syncMaskPaletteButtons() {
@@ -1372,9 +1370,8 @@
 
   document.addEventListener("visibilitychange", syncPlaygroundLoops);
 
-  let onReducedMotionChange = null;
   if (reducedMotionQuery) {
-    onReducedMotionChange = (e) => {
+    const onReducedMotionChange = (e) => {
       reducedMotion = e.matches;
       resetMaskPhysics();
       syncPlaygroundLoops();
@@ -1386,10 +1383,9 @@
     }
   }
 
-  let io = null;
   const playgroundShell = document.querySelector(".playground-shell");
   if (playgroundShell && typeof IntersectionObserver !== "undefined") {
-    io = new IntersectionObserver((entries) => {
+    const io = new IntersectionObserver((entries) => {
       const entry = entries[entries.length - 1];
       if (!entry) return;
       playgroundVisible = entry.isIntersecting;
@@ -1404,7 +1400,8 @@
   }
   window.addEventListener("blur", onWindowBlur);
 
-  function pausePlaygroundForBfcache() {
+  // The browser may keep the page and show it again later (back/forward cache).
+  window.addEventListener("pagehide", () => {
     stopGimbalLoop();
     stopMaskDemoLoop();
     resetGimbalInteraction();
@@ -1414,50 +1411,10 @@
       vfxEngine.pause();
       vfxEngine.clear();
     }
-  }
-
-  let tornDown = false;
-  function teardownPlayground() {
-    if (tornDown) return;
-    tornDown = true;
-    stopGimbalLoop();
-    stopMaskDemoLoop();
-    resetGimbalInteraction();
-    resetMaskPhysics();
-    releaseMaskRingBuf();
-    if (vfxEngine) vfxEngine.destroy();
-    if (io) { io.disconnect(); io = null; }
-    if (maskRo) { maskRo.disconnect(); maskRo = null; }
-    window.removeEventListener("resize", onMaskResize);
-    window.removeEventListener("blur", onWindowBlur);
-    window.removeEventListener("pagehide", onPageHide);
-    window.removeEventListener("pageshow", onPageShow);
-    document.removeEventListener("visibilitychange", syncPlaygroundLoops);
-    if (reducedMotionQuery && onReducedMotionChange) {
-      if (typeof reducedMotionQuery.removeEventListener === "function") {
-        reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
-      } else if (typeof reducedMotionQuery.removeListener === "function") {
-        reducedMotionQuery.removeListener(onReducedMotionChange);
-      }
-    }
-  }
-
-  function onPageHide(event) {
-    if (event && event.persisted) {
-      pausePlaygroundForBfcache();
-    } else {
-      teardownPlayground();
-    }
-  }
-
-  function onPageShow(event) {
-    if (event && event.persisted && !tornDown) {
-      syncPlaygroundLoops();
-    }
-  }
-
-  window.addEventListener("pagehide", onPageHide);
-  window.addEventListener("pageshow", onPageShow);
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) syncPlaygroundLoops();
+  });
 
   // ---------------------------------------------------------------------------
   // 6. Interactive OBS Browser Source URL Builder

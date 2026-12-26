@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Downloads the better background removal model for --remove-background: Robust Video Matting,
 # converted to ncnn. It is licensed under GPL-3.0, so obs-smartcam does not ship it.
+{ # With curl | bash, nothing runs until the closing brace on the last line has arrived.
 set -euo pipefail
 
 URL="https://github.com/JiPaix/webcam-blur/releases/download/ncnn-models-1"
@@ -20,3 +21,4 @@ SUMS
 mkdir -p -- "${DIR}"
 install -m 0644 -- "${TMP}/${NAME}.param" "${TMP}/${NAME}.bin" "${DIR}/"
 echo "Installed Robust Video Matting (GPL-3.0) in ${DIR}"
+}

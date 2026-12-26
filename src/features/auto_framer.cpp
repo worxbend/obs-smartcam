@@ -244,14 +244,17 @@ void AutoFramer::reset() {
 
 void AutoFramer::FaceMotionTracker::update(bool has_face, float nx, float ny, float nh,
                                            int64_t now_ms, FramingState& state) {
+    const auto report = [&] {
+        state.motion_vx = clamp_finite(vx, -1.0f, 1.0f, 0.0f);
+        state.motion_vy = clamp_finite(vy, -1.0f, 1.0f, 0.0f);
+        state.motion_energy = clamp_finite(energy, 0.0f, 1.0f, 0.0f);
+    };
     if (has_face && (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nh))) {
         has_face = false;
     }
 
     if (has_update && now_ms < last_update_ms) {
-        state.motion_vx = clamp_finite(vx, -1.0f, 1.0f, 0.0f);
-        state.motion_vy = clamp_finite(vy, -1.0f, 1.0f, 0.0f);
-        state.motion_energy = clamp_finite(energy, 0.0f, 1.0f, 0.0f);
+        report();
         return;
     }
 
@@ -259,9 +262,7 @@ void AutoFramer::FaceMotionTracker::update(bool has_face, float nx, float ny, fl
                                    ? saturating_sub_i64(now_ms, prev_face_ms)
                                    : -1;
     if (has_face && has_prev && face_dt_ms < 4) {
-        state.motion_vx = clamp_finite(vx, -1.0f, 1.0f, 0.0f);
-        state.motion_vy = clamp_finite(vy, -1.0f, 1.0f, 0.0f);
-        state.motion_energy = clamp_finite(energy, 0.0f, 1.0f, 0.0f);
+        report();
         return;
     }
 
@@ -317,9 +318,7 @@ void AutoFramer::FaceMotionTracker::update(bool has_face, float nx, float ny, fl
     if (std::abs(vy) < 1e-4f) vy = 0.0f;
     if (energy < 1e-4f) energy = 0.0f;
 
-    state.motion_vx = clamp_finite(vx, -1.0f, 1.0f, 0.0f);
-    state.motion_vy = clamp_finite(vy, -1.0f, 1.0f, 0.0f);
-    state.motion_energy = clamp_finite(energy, 0.0f, 1.0f, 0.0f);
+    report();
 }
 
 int AutoFramer::select_face(const std::vector<FaceBox>& faces, int src_w, int src_h, int64_t now_ms) const {

@@ -1,4 +1,5 @@
 #include "vision/hand_detector.hpp"
+#include "vision/gpu_failover.hpp"
 #include "vision/ncnn_loader.hpp"
 
 #include <algorithm>
@@ -532,6 +533,7 @@ float max_landmark_difference(const ncnn::Mat& a, const ncnn::Mat& b) {
 struct HandDetector::Impl {
     ncnn::Net palm_net;
     ncnn::Net hand_net;
+    GpuFailover failover;
     std::vector<Anchor> anchors;
 };
 
@@ -596,86 +598,74 @@ bool HandDetector::probe_inference() const {
     return true;
 }
 
+void HandDetector::unload() {
+    impl_->palm_net.clear();
+    impl_->hand_net.clear();
+    impl_->failover.reset(nullptr);
+    loaded_ = false;
+    backend_label_.clear();
+}
+
+bool HandDetector::load_nets(const std::function<bool(std::string&)>& load, bool use_vulkan, int cpu_threads, std::string& err) {
+    err.clear();
+    if (!load_ncnn_net_with_probe({&impl_->palm_net, &impl_->hand_net}, {"Hand detector", {}, use_vulkan, cpu_threads},
+                                  load, [this] { return probe_inference(); }, err)) {
+        unload();
+        return false;
+    }
+    loaded_ = true;
+    backend_label_ = format_ncnn_backend_label("MediaPipe Hands", impl_->palm_net);
+    impl_->failover.reset(nullptr);
+    if (impl_->palm_net.opt.use_vulkan_compute) {
+        impl_->failover.reset([this, load, cpu_threads](std::string& e) { return load_nets(load, false, cpu_threads, e); });
+    }
+    return true;
+}
+
+void HandDetector::fail_next_runs(int runs) { impl_->failover.fail_next_runs(runs); }
+
 bool HandDetector::load(const std::string& palm_param, const std::string& palm_bin,
                         const std::string& hand_param, const std::string& hand_bin,
                         bool use_vulkan, int cpu_threads, std::string& err) {
-    err.clear();
-    loaded_ = false;
-    backend_label_.clear();
-
-    const bool ok = load_ncnn_net_with_probe(
-        {&impl_->palm_net, &impl_->hand_net},
-        {"Hand detector", {}, use_vulkan, cpu_threads},
-        [&](std::string& attempt_err) {
-            if (!load_ncnn_net_files(impl_->palm_net, palm_param, palm_bin, "palm", attempt_err)) {
-                return false;
-            }
-            use_full_precision(impl_->hand_net);
-            return load_ncnn_net_files(impl_->hand_net, hand_param, hand_bin, "hand landmark", attempt_err);
-        },
-        [&]() { return probe_inference(); },
-        err);
-    if (!ok) {
-        return false;
-    }
-
-    loaded_ = true;
-    backend_label_ = format_ncnn_backend_label("MediaPipe Hands", impl_->palm_net);
-    return true;
+    return load_nets([this, palm_param, palm_bin, hand_param, hand_bin](std::string& attempt_err) {
+        if (!load_ncnn_net_files(impl_->palm_net, palm_param, palm_bin, "palm", attempt_err)) {
+            return false;
+        }
+        use_full_precision(impl_->hand_net);
+        return load_ncnn_net_files(impl_->hand_net, hand_param, hand_bin, "hand landmark", attempt_err);
+    }, use_vulkan, cpu_threads, err);
 }
 
 bool HandDetector::load_from_memory(const EmbeddedModelData& palm_model,
                                     const EmbeddedModelData& hand_model,
                                     bool use_vulkan, int cpu_threads, std::string& err) {
-    err.clear();
-    loaded_ = false;
-    backend_label_.clear();
-
     if (!validate_ncnn_embedded_model(palm_model, "palm", err) ||
         !validate_ncnn_embedded_model(hand_model, "hand landmark", err)) {
-        impl_->palm_net.clear();
-        impl_->hand_net.clear();
+        unload();
         return false;
     }
-
-    const bool ok = load_ncnn_net_with_probe(
-        {&impl_->palm_net, &impl_->hand_net},
-        {"Hand detector", {}, use_vulkan, cpu_threads},
-        [&](std::string& attempt_err) {
-            if (!load_ncnn_net_memory(impl_->palm_net,
-                                      reinterpret_cast<const char*>(palm_model.param_data), palm_model.param_size,
-                                      palm_model.bin_data, palm_model.bin_size, "palm", attempt_err)) {
-                return false;
-            }
-            use_full_precision(impl_->hand_net);
-            return load_ncnn_net_memory(impl_->hand_net,
-                                        reinterpret_cast<const char*>(hand_model.param_data), hand_model.param_size,
-                                        hand_model.bin_data, hand_model.bin_size, "hand landmark", attempt_err);
-        },
-        [&]() { return probe_inference(); },
-        err);
-    if (!ok) {
-        return false;
-    }
-
-    loaded_ = true;
-    backend_label_ = format_ncnn_backend_label("MediaPipe Hands", impl_->palm_net);
-    return true;
+    // The weights stay with the caller, but the param texts are needed only while loading: keep copies.
+    const std::string palm_param(reinterpret_cast<const char*>(palm_model.param_data), palm_model.param_size);
+    const std::string hand_param(reinterpret_cast<const char*>(hand_model.param_data), hand_model.param_size);
+    return load_nets([this, palm_param, hand_param, palm_model, hand_model](std::string& attempt_err) {
+        if (!load_ncnn_net_memory(impl_->palm_net, palm_param.data(), palm_param.size(),
+                                  palm_model.bin_data, palm_model.bin_size, "palm", attempt_err)) {
+            return false;
+        }
+        use_full_precision(impl_->hand_net);
+        return load_ncnn_net_memory(impl_->hand_net, hand_param.data(), hand_param.size(),
+                                    hand_model.bin_data, hand_model.bin_size, "hand landmark", attempt_err);
+    }, use_vulkan, cpu_threads, err);
 }
 
 bool HandDetector::load_from_memory(const char* palm_param_mem, const unsigned char* palm_bin_mem, size_t palm_bin_size,
                                     const char* hand_param_mem, const unsigned char* hand_bin_mem, size_t hand_bin_size,
                                     bool use_vulkan, int cpu_threads, std::string& err) {
-    err.clear();
-    loaded_ = false;
-    backend_label_.clear();
-
     size_t palm_param_len = 0;
     size_t hand_param_len = 0;
     if (!validate_ncnn_memory_buffers(palm_param_mem, palm_bin_mem, palm_bin_size, palm_param_len, "palm", err) ||
         !validate_ncnn_memory_buffers(hand_param_mem, hand_bin_mem, hand_bin_size, hand_param_len, "hand landmark", err)) {
-        impl_->palm_net.clear();
-        impl_->hand_net.clear();
+        unload();
         return false;
     }
 
@@ -704,7 +694,15 @@ std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int widt
         !std::isfinite(palm_thres) || palm_thres > 1.0f) {
         return results;
     }
+    impl_->failover.run("hand detection", [&] {
+        results.clear();
+        return find_hands(rgb, width, height, palm_thres, max_hands, results);
+    });
+    return results;
+}
 
+bool HandDetector::find_hands(const uint8_t* rgb, int width, int height, float palm_thres, int max_hands,
+                              std::vector<HandLandmarks>& results) const {
     int w = width;
     int h = height;
     float scale = 1.0f;
@@ -719,12 +717,12 @@ std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int widt
     }
 
     ncnn::Mat in = ncnn_from_pixels_resize_c3(rgb, ncnn::Mat::PIXEL_RGB, width, height, w, h);
-    if (in.empty()) return results;
+    if (in.empty()) return false;
     const int wpad = kPalmSize - w;
     const int hpad = kPalmSize - h;
     ncnn::Mat in_pad = ncnn_pad_constant(
         in, hpad / 2, hpad - hpad / 2, wpad / 2, wpad - wpad / 2, 0.0f, impl_->palm_net);
-    if (in_pad.empty()) return results;
+    if (in_pad.empty()) return false;
     in_pad.substract_mean_normalize(nullptr, kNorm255);
 
     ncnn::Mat cls, reg;
@@ -733,19 +731,20 @@ std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int widt
         {"reg", &reg, true},
     };
     if (!extract_ncnn_outputs(impl_->palm_net, "input", in_pad, palm_slots, 2)) {
-        return results;
+        return false;
     }
 
     const auto kept = nms_palm_regions(
         decode_palm_regions(impl_->anchors, cls, reg, palm_thres), max_hands);
     if (kept.empty()) {
-        return results;
+        return true;
     }
 
     const RgbImageView src_view{rgb, width, height};
     const PalmLetterbox letterbox{scale, static_cast<float>(wpad / 2), static_cast<float>(hpad / 2)};
     const float min_hand_px = std::max(48.0f, static_cast<float>(std::min(width, height)) * 0.10f);
 
+    bool ok = true;
     for (const auto& reg_box : kept) {
         const auto quad = compute_hand_quad(reg_box, letterbox, width, height);
         if (!quad) continue;
@@ -759,6 +758,7 @@ std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int widt
             {"score", &sc, false},
         };
         if (!extract_ncnn_outputs(impl_->hand_net, "input", hand_in, hand_slots, 2)) {
+            ok = false; // the other hand may still work
             continue;
         }
 
@@ -767,7 +767,7 @@ std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int widt
         }
     }
 
-    return results;
+    return ok;
 }
 
 } // namespace ofe

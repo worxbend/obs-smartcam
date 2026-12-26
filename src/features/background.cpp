@@ -34,8 +34,11 @@ size_t rgb_bytes(int width, int height) {
 }
 
 void fill_color(const std::array<uint8_t, 3>& color, std::span<uint8_t> rgb) {
-    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = color[i % 3];
+    for (size_t i = 0; i + 2 < rgb.size(); i += 3) std::copy_n(color.data(), 3, &rgb[i]);
 }
+
+// The mask sample below the middle of blur cell `cell`.
+int mask_at_cell(int cell, int cells, int mask_size) { return (2 * cell + 1) * mask_size / (2 * cells); }
 
 constexpr int kBlurCell = 8;
 constexpr size_t kChannels = 4; // red, green, blue, weight
@@ -119,9 +122,9 @@ void BackgroundPainter::prepare_blur(const uint8_t* src, int width, int height, 
     small_.assign(row * static_cast<size_t>(sh), 0.0f);
     small_tmp_.resize(small_.size());
     for (int y = 0; y < sh; ++y) {
-        const int my = std::min(y * mask.height / sh + mask.height / (2 * sh), mask.height - 1);
+        const int my = mask_at_cell(y, sh, mask.height);
         for (int x = 0; x < sw; ++x) {
-            const int mx = std::min(x * mask.width / sw + mask.width / (2 * sw), mask.width - 1);
+            const int mx = mask_at_cell(x, sw, mask.width);
             const uint8_t person = mask.data[static_cast<size_t>(my) * static_cast<size_t>(mask.width) + static_cast<size_t>(mx)];
             const float weight = static_cast<float>(255 - person) / 255.0f + 1e-4f;
             int sum[3] = {}, n = 0;

@@ -120,7 +120,22 @@ set(SMARTCAM_CXX_WARN_FLAGS
     "$<$<COMPILE_LANGUAGE:CXX>:-Wall>"
     "$<$<COMPILE_LANGUAGE:CXX>:-Wextra>"
     "$<$<COMPILE_LANGUAGE:CXX>:-Wpedantic>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-Wformat-security>"
 )
+
+# Ubuntu's GCC turns most of these on by itself, other compilers do not. _FORTIFY_SOURCE needs an
+# optimised build; level 3 falls back to 2 with older compilers.
+set(SMARTCAM_HARDENING_FLAGS
+    "$<$<COMPILE_LANGUAGE:CXX>:-fstack-protector-strong>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fstack-clash-protection>"
+    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:-U_FORTIFY_SOURCE>"
+    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:-D_FORTIFY_SOURCE=3>"
+)
+# arm64 only: signs return addresses. Older CPUs ignore the extra instructions.
+check_cxx_compiler_flag("-mbranch-protection=standard" SMARTCAM_HAS_BRANCH_PROTECTION)
+if(SMARTCAM_HAS_BRANCH_PROTECTION)
+    list(APPEND SMARTCAM_HARDENING_FLAGS "$<$<COMPILE_LANGUAGE:CXX>:-mbranch-protection=standard>")
+endif()
 
 set(SMARTCAM_SAN_COMPILE_FLAGS
     "$<$<COMPILE_LANGUAGE:CXX>:-fsanitize=address,undefined>"
@@ -171,6 +186,16 @@ add_library(obs_smartcam_core STATIC
     src/server/socket_io.cpp
     src/server/sse_channel.cpp
     src/server/svg_file_writer.cpp
+)
+# These files read data from the network: an index out of range stops the program instead of
+# reading or writing past the end.
+set_source_files_properties(
+    src/server/http_protocol.cpp
+    src/server/mjpeg_channel.cpp
+    src/server/obs_server.cpp
+    src/server/socket_io.cpp
+    src/server/sse_channel.cpp
+    PROPERTIES COMPILE_DEFINITIONS _GLIBCXX_ASSERTIONS
 )
 target_include_directories(obs_smartcam_core PUBLIC src)
 target_link_libraries(obs_smartcam_core PUBLIC Threads::Threads)
@@ -223,6 +248,12 @@ if(NOT SMARTCAM_SANITIZERS AND NOT SMARTCAM_TSAN)
 endif()
 target_compile_definitions(obs-smartcam PRIVATE SMARTCAM_VERSION="${SMARTCAM_VERSION}")
 target_compile_options(obs-smartcam PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
+
+if(NOT SMARTCAM_SANITIZERS AND NOT SMARTCAM_TSAN)
+    foreach(_hardened IN ITEMS obs_smartcam_core obs_smartcam_capture obs_smartcam_vision obs-smartcam)
+        target_compile_options(${_hardened} PRIVATE ${SMARTCAM_HARDENING_FLAGS})
+    endforeach()
+endif()
 
 if(SMARTCAM_SANITIZERS OR SMARTCAM_TSAN)
     if(SMARTCAM_SANITIZERS)

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <new>
+#include <random>
 #include <thread>
 
 using namespace ofe;
@@ -75,6 +76,55 @@ void test_color_conversion() {
     CHECK(near(out[0], 235) && near(out[2], 16));
     CHECK(near(out[1], 128) && near(out[3], 128));
     CHECK(near(out[4], 82) && near(out[5], 90) && near(out[6], 82) && near(out[7], 240));
+}
+
+// The fast paths must give exactly the bytes of the plain formula, at every width and without touching
+// anything outside the rows (exact-size buffers let the address sanitizer check that).
+void test_fast_color_paths_are_exact() {
+    std::mt19937 rng(7);
+    const auto random_bytes = [&](size_t n) {
+        std::vector<uint8_t> v(n);
+        for (auto& b : v) b = static_cast<uint8_t>(rng() % 4 == 0 ? (rng() % 2) * 255 : rng());
+        return v;
+    };
+    const int h = 3;
+    for (int w = 1; w <= 70; ++w) {
+        for (const size_t pad : {size_t{0}, size_t{6}}) {
+            const size_t uw = static_cast<size_t>(w), stride = uw * 2 + pad;
+            if (w % 2 == 0) {
+                const std::vector<uint8_t> rgb = random_bytes(uw * h * 3);
+                std::vector<uint8_t> got(stride * h, 0xEE), want = got;
+                rgb_to_yuyv(rgb.data(), w, h, got.data(), stride);
+                for (size_t y = 0; y < h; ++y) {
+                    for (size_t x = 0; x < uw; x += 2) {
+                        const uint8_t* s = &rgb[(y * uw + x) * 3];
+                        const int r = (s[0] + s[3] + 1) / 2, g = (s[1] + s[4] + 1) / 2, b = (s[2] + s[5] + 1) / 2;
+                        uint8_t* d = &want[y * stride + x * 2];
+                        d[0] = static_cast<uint8_t>(((66 * s[0] + 129 * s[1] + 25 * s[2] + 128) >> 8) + 16);
+                        d[1] = static_cast<uint8_t>(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+                        d[2] = static_cast<uint8_t>(((66 * s[3] + 129 * s[4] + 25 * s[5] + 128) >> 8) + 16);
+                        d[3] = static_cast<uint8_t>(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                    }
+                }
+                CHECK(got == want);
+            }
+
+            const std::vector<uint8_t> yuyv = random_bytes(stride * h);
+            FrameRGB frame;
+            CHECK(decode_yuyv_frame(yuyv.data(), yuyv.size(), w, h, stride, frame));
+            for (size_t y = 0; y < h; ++y) {
+                for (size_t x = 0; x < uw; ++x) {
+                    const uint8_t* pair = &yuyv[y * stride + x / 2 * 4];
+                    const int luma = pair[x % 2 * 2], u = pair[1] - 128;
+                    const int v = (x + 1 == uw && w % 2 == 1) ? 0 : pair[3] - 128; // cut off with the last pixel
+                    const uint8_t* px = &frame.data[(y * uw + x) * 3];
+                    CHECK(px[0] == std::clamp(luma + ((359 * v) >> 8), 0, 255));
+                    CHECK(px[1] == std::clamp(luma - ((88 * u + 183 * v) >> 8), 0, 255));
+                    CHECK(px[2] == std::clamp(luma + ((454 * u) >> 8), 0, 255));
+                }
+            }
+        }
+    }
 }
 
 void test_recovery() {
@@ -325,6 +375,7 @@ void test_worker_filter_reaches_the_output() {
 
 int main() {
     test_color_conversion();
+    test_fast_color_paths_are_exact();
     test_recovery();
     test_letterbox_when_format_is_pinned();
     test_real_device_errors();

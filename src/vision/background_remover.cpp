@@ -62,11 +62,12 @@ struct BackgroundRemover::HumanSeg {
         const float* other = out.channel(0);
         const float* person = out.channel(1);
         for (size_t i = 0; i < count; ++i) {
-            const float p = 1.0f / (1.0f + std::exp(other[i] - person[i]));
-            if (!std::isfinite(p)) {
+            const float margin = other[i] - person[i];
+            if (!std::isfinite(margin)) { // checked here, because an infinite margin gives a valid-looking 0 or 1
                 smooth.clear();
                 return false;
             }
+            const float p = 1.0f / (1.0f + std::exp(margin));
             // Follow real movement at once, but not small changes.
             const float change = std::abs(p - smooth[i]);
             smooth[i] = first ? p : smooth[i] + (p - smooth[i]) * std::min(1.0f, 0.3f + 1.4f * change);
@@ -240,10 +241,9 @@ bool BackgroundRemover::load_human_seg(const std::string& param_path, const std:
         return false;
     }
     human_seg_ = std::move(model);
-    human_seg_failures_ = 0;
-    load_human_seg_on_cpu_ = nullptr;
+    human_seg_failover_.reset(nullptr);
     if (human_seg_->net.opt.use_vulkan_compute) {
-        load_human_seg_on_cpu_ = [this, param_path, bin_path, cpu_threads](std::string& e) { return load_human_seg(param_path, bin_path, false, cpu_threads, e); };
+        human_seg_failover_.reset([this, param_path, bin_path, cpu_threads](std::string& e) { return load_human_seg(param_path, bin_path, false, cpu_threads, e); });
     }
     return true;
 }
@@ -260,10 +260,9 @@ bool BackgroundRemover::load_human_seg(const EmbeddedModelData& data, bool use_v
         return false;
     }
     human_seg_ = std::move(model);
-    human_seg_failures_ = 0;
-    load_human_seg_on_cpu_ = nullptr;
+    human_seg_failover_.reset(nullptr);
     if (human_seg_->net.opt.use_vulkan_compute) {
-        load_human_seg_on_cpu_ = [this, data, cpu_threads](std::string& e) { return load_human_seg(data, false, cpu_threads, e); };
+        human_seg_failover_.reset([this, data, cpu_threads](std::string& e) { return load_human_seg(data, false, cpu_threads, e); });
     }
     return true;
 }
@@ -300,21 +299,7 @@ bool BackgroundRemover::find_person(const uint8_t* src, int width, int height, P
             rvm_.reset();
         }
     }
-    if (!human_seg_) return false;
-    if (run(*human_seg_, src, width, height, mask)) {
-        human_seg_failures_ = 0;
-        return true;
-    }
-    if (++human_seg_failures_ < kMaxFailures || !load_human_seg_on_cpu_) return false;
-    // Tried once. Moved out first, because loading replaces the function.
-    const auto load_on_cpu = std::exchange(load_human_seg_on_cpu_, nullptr);
-    std::string err;
-    if (!load_on_cpu(err)) {
-        std::fprintf(stderr, "\nWarning: %s\n", err.c_str());
-        return false;
-    }
-    std::fprintf(stderr, "\nWarning: background removal failed on the GPU; continuing on the CPU\n");
-    return run(*human_seg_, src, width, height, mask);
+    return human_seg_ && human_seg_failover_.run("background removal", [&] { return run(*human_seg_, src, width, height, mask); });
 }
 
 void BackgroundRemover::apply(const uint8_t* src, int width, int height, uint8_t* dst) {

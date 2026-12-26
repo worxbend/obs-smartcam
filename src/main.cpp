@@ -18,6 +18,9 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <memory>
 #include <poll.h>
 #include <string>
@@ -231,66 +234,33 @@ bool load_models(const ofe::AppConfig& cfg, const char* argv0,
         }
         return cached_models_dir;
     };
+    // Loading a model can take seconds, so look for a stop request before each one.
+    const auto run_step = [&](const auto& load) {
+        if (stop_requested()) {
+            err = "Interrupted";
+            return false;
+        }
+        ScopedStopSignalMask sig_mask;
+        return load();
+    };
+
     const bool need_face = (cfg.video_output_enabled() && cfg.framing.enabled) || cfg.enable_emotion;
-
-    if (stop_requested()) {
-        err = "Interrupted";
+    if (need_face &&
+        !run_step([&] { return load_face_model(cfg, resolve_models_dir, models.detector, err); })) {
         return false;
     }
-    if (need_face) {
-        bool ok = false;
-        {
-            ScopedStopSignalMask sig_mask;
-            ok = load_face_model(cfg, resolve_models_dir, models.detector, err);
-        }
-        if (!ok) {
-            return false;
-        }
-    }
-    if (stop_requested()) {
-        err = "Interrupted";
+    if (cfg.enable_emotion &&
+        !run_step([&] { return load_emotion_model(cfg, resolve_models_dir, models.classifier, err); })) {
         return false;
     }
-    if (cfg.enable_emotion) {
-        bool ok = false;
-        {
-            ScopedStopSignalMask sig_mask;
-            ok = load_emotion_model(cfg, resolve_models_dir, models.classifier, err);
-        }
-        if (!ok) {
-            return false;
-        }
-    }
-    if (stop_requested()) {
-        err = "Interrupted";
-        return false;
-    }
-
     models.reactions_active = cfg.enable_reactions;
-    if (models.reactions_active) {
-        bool ok = false;
-        {
-            ScopedStopSignalMask sig_mask;
-            ok = load_hand_models(cfg, resolve_models_dir, models, err);
-        }
-        if (!ok) {
-            return false;
-        }
-    }
-    if (stop_requested()) {
-        err = "Interrupted";
+    if (models.reactions_active &&
+        !run_step([&] { return load_hand_models(cfg, resolve_models_dir, models, err); })) {
         return false;
     }
-
-    if (cfg.remove_background && cfg.image_path.empty()) {
-        bool ok = false;
-        {
-            ScopedStopSignalMask sig_mask;
-            ok = load_background_remover(cfg, resolve_models_dir, models.background_remover, err);
-        }
-        if (!ok) {
-            return false;
-        }
+    if (cfg.remove_background && cfg.image_path.empty() &&
+        !run_step([&] { return load_background_remover(cfg, resolve_models_dir, models.background_remover, err); })) {
+        return false;
     }
 
     if (!cfg.video_output_enabled() && !cfg.enable_emotion && !models.reactions_active) {
@@ -469,6 +439,12 @@ int run_single_image(const ofe::AppConfig& cfg,
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef __GLIBC__
+    // By default glibc may give the models' working memory back to the kernel after every frame and fault it
+    // in again on the next one. Both limits are needed: setting one turns off the automatic choice of the other.
+    ::mallopt(M_MMAP_THRESHOLD, 16 * 1024 * 1024);
+    ::mallopt(M_TRIM_THRESHOLD, 32 * 1024 * 1024);
+#endif
     try {
         const char* const argv0 = (argc > 0 && argv != nullptr) ? argv[0] : nullptr;
 
@@ -484,9 +460,6 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (cfg.show_version) {
-#ifndef SMARTCAM_VERSION
-#define SMARTCAM_VERSION "0.5.0"
-#endif
             std::cout << "obs-smartcam " << SMARTCAM_VERSION;
             const size_t n_emb = ofe::embedded_model_count();
             if (n_emb > 0) {

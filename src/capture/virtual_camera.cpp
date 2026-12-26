@@ -1,5 +1,6 @@
 #include "capture/virtual_camera.hpp"
 
+#include "capture/v4l2_util.hpp"
 #include "features/auto_framer.hpp"
 #include "overlay/overlay_renderer.hpp"
 
@@ -7,12 +8,13 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
-#include <cstring>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 #include <exception>
 #include <fcntl.h>
 #include <filesystem>
 #include <linux/videodev2.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <string_view>
 #include <system_error>
@@ -25,24 +27,6 @@ namespace {
 
 constexpr int kMaxOutputDim = 8192;
 constexpr const char* kLoopbackDriver = "v4l2 loopback";
-
-int xioctl(int fd, unsigned long req, void* arg) {
-    int r = 0;
-    do {
-        r = ::ioctl(fd, req, arg);
-    } while (r == -1 && errno == EINTR);
-    return r;
-}
-
-std::string errno_message(int err_no) {
-    return std::generic_category().message(err_no);
-}
-
-template <size_t N>
-std::string bounded_string(const uint8_t (&arr)[N]) {
-    const char* p = reinterpret_cast<const char*>(arr);
-    return std::string(p, ::strnlen(p, N));
-}
 
 bool looks_like_obs_device(std::string label) {
     std::transform(label.begin(), label.end(), label.begin(),
@@ -252,8 +236,8 @@ private:
             p.reason = path + " is not a V4L2 device";
             return p;
         }
-        p.card = bounded_string(cap.card);
-        p.loopback = bounded_string(cap.driver) == kLoopbackDriver;
+        p.card = v4l2_string(cap.card);
+        p.loopback = v4l2_string(cap.driver) == kLoopbackDriver;
 
         struct stat input_st{};
         if (!opt_.input_path.empty() && ::stat(opt_.input_path.c_str(), &input_st) == 0 &&
@@ -261,8 +245,7 @@ private:
             p.reason = path + " is the input camera";
             return p;
         }
-        const uint32_t caps =
-            (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
+        const uint32_t caps = v4l2_node_caps(cap);
         if ((caps & V4L2_CAP_VIDEO_OUTPUT) == 0 || (caps & V4L2_CAP_READWRITE) == 0) {
             // With exclusive_caps=1, v4l2loopback stops advertising output while a producer is active.
             p.reason = p.loopback ? path + " (" + p.card + ") is in use by another app"
@@ -323,6 +306,43 @@ private:
     int fd_ = -1;
 };
 
+#ifdef __SSE2__
+// Converts the first pairs of a row with exactly the arithmetic of rgb_to_yuyv() and returns how many.
+// Reads four bytes past them, so it always leaves at least one pair.
+size_t rgb_row_to_yuyv_sse2(const uint8_t* src, uint8_t* dst, size_t pairs) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i half = _mm_set1_epi32(128);
+    // Weighted sums (x * r + y * g + z * b + 128) >> 8 of the two pixels in `a`, then of the two in `b`.
+    const auto weigh = [&](__m128i a, __m128i wa, __m128i b, __m128i wb) {
+        const __m128 ma = _mm_castsi128_ps(_mm_madd_epi16(a, wa)), mb = _mm_castsi128_ps(_mm_madd_epi16(b, wb));
+        const __m128i sum = _mm_add_epi32(_mm_castps_si128(_mm_shuffle_ps(ma, mb, 0x88)),
+                                          _mm_castps_si128(_mm_shuffle_ps(ma, mb, 0xDD)));
+        return _mm_shuffle_epi32(_mm_srai_epi32(_mm_add_epi32(sum, half), 8), 0xD8); // a0 b0 a1 b1
+    };
+    const auto weights = [](short r, short g, short b) { return _mm_setr_epi16(r, g, b, 0, r, g, b, 0); };
+    const __m128i to_y = weights(66, 129, 25), to_u = weights(-38, -74, 112), to_v = weights(112, -94, -18);
+    // Four pixels to Y Y Y Y and U V U V, 32 bits each.
+    const auto convert4 = [&](const uint8_t* at, __m128i& y, __m128i& uv) {
+        const __m128i in = _mm_loadu_si128(reinterpret_cast<const __m128i*>(at));
+        const __m128i even = _mm_unpacklo_epi32(in, _mm_srli_si128(in, 6)); // pixels 0 and 2
+        const __m128i odd = _mm_unpacklo_epi32(_mm_srli_si128(in, 3), _mm_srli_si128(in, 9));
+        const __m128i mean = _mm_unpacklo_epi8(_mm_avg_epu8(even, odd), zero);
+        y = weigh(_mm_unpacklo_epi8(even, zero), to_y, _mm_unpacklo_epi8(odd, zero), to_y);
+        uv = weigh(mean, to_u, mean, to_v);
+    };
+    size_t i = 0;
+    for (; i + 4 < pairs; i += 4, src += 24, dst += 16) {
+        __m128i y0, y1, uv0, uv1;
+        convert4(src, y0, uv0);
+        convert4(src + 12, y1, uv1);
+        const __m128i y = _mm_add_epi16(_mm_packs_epi32(y0, y1), _mm_set1_epi16(16));
+        const __m128i uv = _mm_add_epi16(_mm_packs_epi32(uv0, uv1), _mm_set1_epi16(128));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), _mm_or_si128(y, _mm_slli_epi16(uv, 8)));
+    }
+    return i;
+}
+#endif
+
 } // namespace
 
 void rgb_to_yuyv(const uint8_t* rgb, int width, int height, uint8_t* dst, size_t dst_stride) {
@@ -334,7 +354,13 @@ void rgb_to_yuyv(const uint8_t* rgb, int width, int height, uint8_t* dst, size_t
     for (int y = 0; y < height; ++y) {
         const uint8_t* s = rgb + static_cast<size_t>(y) * src_stride;
         uint8_t* d = dst + static_cast<size_t>(y) * dst_stride;
-        for (size_t i = 0; i < pairs; ++i, s += 6, d += 4) {
+        size_t i = 0;
+#ifdef __SSE2__
+        i = rgb_row_to_yuyv_sse2(s, d, pairs);
+        s += i * 6;
+        d += i * 4;
+#endif
+        for (; i < pairs; ++i, s += 6, d += 4) {
             const int r = (s[0] + s[3] + 1) >> 1;
             const int g = (s[1] + s[4] + 1) >> 1;
             const int b = (s[2] + s[5] + 1) >> 1;
@@ -379,7 +405,7 @@ std::string v4l2_card_name(const std::string& device_path) {
     v4l2_capability cap{};
     const bool ok = xioctl(fd, VIDIOC_QUERYCAP, &cap) == 0;
     ::close(fd);
-    return ok ? bounded_string(cap.card) : std::string{};
+    return ok ? v4l2_string(cap.card) : std::string{};
 }
 
 std::unique_ptr<VideoOutputDevice> make_v4l2_output_device(V4l2OutputOptions options) {

@@ -423,20 +423,10 @@ bool is_allowed_origin_for_request(const OriginHeader& origin, std::string_view 
     }
     const std::string_view origin_authority = origin.value.substr(kHttpPrefix.size());
 
-    if (bind_host == "0.0.0.0") {
-        return !host_header.empty() &&
-               is_allowed_host(host_header, bind_host, bind_port) &&
-               ascii_iequals(origin_authority, host_header);
-    }
-
-    const auto parsed = parse_host_authority(origin_authority);
-    if (!parsed.has_value()) {
-        return false;
-    }
-    if (parsed->port.has_value() && *parsed->port != bind_port) {
-        return false;
-    }
-    return !bind_host.empty() && ascii_iequals(parsed->host, bind_host);
+    // Browsers send the page's own host and port in both headers, so any difference (such as another
+    // web server on port 80 of this machine) is a foreign page.
+    return is_allowed_host(host_header, bind_host, bind_port) &&
+           ascii_iequals(origin_authority, host_header);
 }
 
 } // namespace ofe

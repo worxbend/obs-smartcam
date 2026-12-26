@@ -76,6 +76,15 @@ void test_fill() {
     const std::vector<uint8_t> narrow = bar(2), wide = bar(103);
     for (size_t x = 0; x < 102; ++x) CHECK(std::equal(&narrow[0], &narrow[3], &wide[x * 3]));
     CHECK(narrow[0] != 90 && std::equal(&narrow[3], &narrow[3] + 3, &wide[size_t{102} * 3]));
+    // The search for the next edge in a row skips ahead in blocks and must not miss one at any distance.
+    for (int from = 0; from < 40; ++from) {
+        for (int to = from + 1; to <= 40; ++to) {
+            std::vector<uint8_t> row(40 * 3, 0);
+            const double x0 = from, x1 = to;
+            fill_shapes(row.data(), 40, 1, {{0xffffffff, {{x0, 0}, {x1, 0}, {x1, 0.5}, {40, 0.5}, {40, 1}, {0, 1}, {0, 0.5}, {x0, 0.5}}}}, 1.0, 0.0, 0.0);
+            for (int x = 0; x < 40; ++x) CHECK(row[static_cast<size_t>(x) * 3] == (x >= from && x < to ? 255 : 128));
+        }
+    }
 }
 
 void test_faces() {

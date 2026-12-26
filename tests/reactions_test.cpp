@@ -1,5 +1,6 @@
 #include "features/gesture_reactions.hpp"
 #include "server/obs_server.hpp"
+#include "test_hands.hpp"
 #include "test_http_helpers.hpp"
 
 #include <cmath>
@@ -8,41 +9,11 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
 using namespace ofe;
-
-// Helper to construct a realistic synthetic hand centered at (cx, cy) with palm size ~100px.
-HandLandmarks make_base_hand(float cx, float cy) {
-    HandLandmarks h{};
-    h.palm_score = 0.95f;
-    h.landmark_score = 0.95f;
-    h.cx = cx;
-    h.cy = cy;
-    h.size = 180.0f;
-    h.points[0] = {cx, cy + 50.0f, 0.0f}; // wrist
-    // MCPs
-    h.points[5] = {cx - 28.0f, cy - 45.0f, 0.0f};
-    h.points[9] = {cx - 6.0f, cy - 50.0f, 0.0f};
-    h.points[13] = {cx + 16.0f, cy - 45.0f, 0.0f};
-    h.points[17] = {cx + 36.0f, cy - 34.0f, 0.0f};
-    // Default curled fingers
-    for (int f = 0; f < 4; ++f) {
-        const int mcp = 5 + f * 4;
-        const float mx = h.points[mcp].x;
-        const float my = h.points[mcp].y;
-        h.points[mcp + 1] = {mx, my - 18.0f, 0.0f};
-        h.points[mcp + 2] = {mx, my + 5.0f, 0.0f};
-        h.points[mcp + 3] = {mx, my + 24.0f, 0.0f};
-    }
-    // Neutral thumb
-    h.points[1] = {cx - 26.0f, cy + 28.0f, 0.0f};
-    h.points[2] = {cx - 42.0f, cy + 4.0f, 0.0f};
-    h.points[3] = {cx - 48.0f, cy - 12.0f, 0.0f};
-    h.points[4] = {cx - 40.0f, cy - 16.0f, 0.0f};
-    return h;
-}
 
 void extend_finger(HandLandmarks& h, int mcp, float tip_dx, float len = 95.0f) {
     const float mx = h.points[mcp].x;
@@ -50,16 +21,6 @@ void extend_finger(HandLandmarks& h, int mcp, float tip_dx, float len = 95.0f) {
     h.points[mcp + 1] = {mx + tip_dx * 0.35f, my - len * 0.38f, 0.0f};
     h.points[mcp + 2] = {mx + tip_dx * 0.70f, my - len * 0.72f, 0.0f};
     h.points[mcp + 3] = {mx + tip_dx, my - len, 0.0f};
-}
-
-HandLandmarks make_thumbs_up(float cx, float cy) {
-    HandLandmarks h = make_base_hand(cx, cy);
-    // Thumb pointing straight UP above knuckles
-    h.points[1] = {cx - 18.0f, cy + 12.0f, 0.0f};
-    h.points[2] = {cx - 22.0f, cy - 22.0f, 0.0f};
-    h.points[3] = {cx - 24.0f, cy - 62.0f, 0.0f};
-    h.points[4] = {cx - 24.0f, cy - 102.0f, 0.0f};
-    return h;
 }
 
 HandLandmarks make_thumbs_down(float cx, float cy) {
@@ -461,6 +422,17 @@ void test_cooldown_duration_flicker_and_json_output() {
     CHECK(no_hand.crop.y == 0.375f && framed_anchor(no_hand) == std::pair(0.5f, 0.5f)); // nowhere to show it but the middle
     CHECK(json.find("\"ts\":7100") != std::string::npos);
     CHECK(json.find("\"seq\":") != std::string::npos);
+
+    // The anchor is the hand that makes the gesture, not the middle between it and an idle one
+    const auto palm = make_open_palm(1000.0f, 200.0f);
+    for (const auto& hands : {std::vector{tu1, palm}, std::vector{palm, tu1}}) {
+        ReactionTrigger beside;
+        const auto st = beside.update(hands, 1280, 720, 100);
+        CHECK(st.candidate_id == "thumbs_up");
+        CHECK(std::abs(st.anchor_x - 350.0f / 1280.0f) < 1e-5f && std::abs(st.anchor_y - 0.5f) < 1e-5f);
+    }
+    ReactionTrigger together;
+    CHECK(std::abs(together.update({pc1, pc2}, 1280, 720, 100).anchor_x - 600.0f / 1280.0f) < 1e-5f);
 
     HandLandmarks nan_hand = pc1;
     nan_hand.cx = std::numeric_limits<float>::quiet_NaN();

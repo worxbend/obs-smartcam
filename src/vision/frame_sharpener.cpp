@@ -112,12 +112,14 @@ struct FrameSharpener::Gpu {
         opt.workspace_vkallocator = allocs.blob;
         opt.staging_vkallocator = allocs.staging;
 
-        ncnn::Mat in(words, size_t{4});
-        if (in.empty()) return false;
-        std::memcpy(in.data, src, bytes);
+        // Whole words, as in all even-sized frames, go straight between the frames and the GPU buffers.
+        const bool direct = bytes % 4 == 0;
+        ncnn::Mat in = direct ? ncnn::Mat(words, const_cast<uint8_t*>(src), size_t{4}) : ncnn::Mat(words, size_t{4});
+        ncnn::Mat out = direct ? ncnn::Mat(words, dst, size_t{4}) : ncnn::Mat(words, size_t{4});
+        if (in.empty() || out.empty()) return false;
+        if (!direct) std::memcpy(in.data, src, bytes);
 
         ncnn::VkMat gpu_in, gpu_out;
-        ncnn::Mat out;
         ncnn::VkCompute cmd(device);
         cmd.record_clone(in, gpu_in, opt);
         gpu_out.create(words, size_t{4}, allocs.blob);
@@ -134,7 +136,7 @@ struct FrameSharpener::Gpu {
         cmd.record_pipeline(pipeline.get(), {gpu_in, gpu_out}, constants, dispatch);
         cmd.record_clone(gpu_out, out, opt);
         if (cmd.submit_and_wait() != 0 || out.empty()) return false;
-        std::memcpy(dst, out.data, bytes);
+        if (out.data != dst) std::memcpy(dst, out.data, bytes);
         return true;
     }
 

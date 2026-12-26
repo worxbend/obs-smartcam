@@ -142,8 +142,7 @@ bool ObsServer::start(const ServerConfig& cfg, std::string& err) {
 
     cfg_ = cfg;
     svg_writer_.reset(cfg_.out_svg_path);
-    calibrate_req_.store(false);
-    calibrate_reset_req_.store(false);
+    calibration_req_.store(CalibrationRequest::None);
     framing_reset_req_.store(false);
     manual_reaction_req_.store(0);
 
@@ -292,11 +291,13 @@ void ObsServer::publish_reaction(const ReactionState& state) {
 }
 
 bool ObsServer::take_calibrate_request() {
-    return calibrate_req_.exchange(false);
+    auto expected = CalibrationRequest::Start;
+    return calibration_req_.compare_exchange_strong(expected, CalibrationRequest::None);
 }
 
 bool ObsServer::take_calibrate_reset_request() {
-    return calibrate_reset_req_.exchange(false);
+    auto expected = CalibrationRequest::Reset;
+    return calibration_req_.compare_exchange_strong(expected, CalibrationRequest::None);
 }
 
 bool ObsServer::take_framing_reset_request() {
@@ -778,11 +779,11 @@ ObsServer::RouteOutcome ObsServer::handle_control_api_route(int fd, const HttpRe
     };
 
     auto respond_post_flag = [&](bool feature_enabled, std::string_view disabled_body,
-                                 std::atomic<bool>& flag, std::string_view ok_body) -> RouteOutcome {
+                                 auto& request, auto value, std::string_view ok_body) -> RouteOutcome {
         if (!guard_post_feature(feature_enabled, disabled_body)) {
             return RouteOutcome::Responded;
         }
-        flag.store(true);
+        request.store(value);
         send_http_response(fd, {.status = "200 OK",
                                 .content_type = "application/json",
                                 .body = ok_body,
@@ -794,19 +795,19 @@ ObsServer::RouteOutcome ObsServer::handle_control_api_route(int fd, const HttpRe
     if (target == "/api/framing/reset") {
         return respond_post_flag(cfg_.camera_enabled || cfg_.virtual_camera_enabled,
                                  R"({"ok":false,"error":"camera_disabled"})",
-                                 framing_reset_req_,
+                                 framing_reset_req_, true,
                                  R"({"ok":true,"action":"framing_reset"})");
     }
     if (target == "/api/calibrate") {
         return respond_post_flag(cfg_.emotion_enabled,
                                  R"({"ok":false,"error":"emotion_disabled"})",
-                                 calibrate_req_,
+                                 calibration_req_, CalibrationRequest::Start,
                                  R"({"ok":true,"action":"calibrate"})");
     }
     if (target == "/api/calibrate/reset") {
         return respond_post_flag(cfg_.emotion_enabled,
                                  R"({"ok":false,"error":"emotion_disabled"})",
-                                 calibrate_reset_req_,
+                                 calibration_req_, CalibrationRequest::Reset,
                                  R"({"ok":true,"action":"reset"})");
     }
     if (target == "/api/reactions/trigger") {
@@ -876,27 +877,21 @@ void ObsServer::handle_client(ScopedFd fd) {
     if (read_status == HttpReadStatus::ClosedOrTimeout) {
         return;
     }
-    if (read_status == HttpReadStatus::HeadersTooLarge) {
-        send_http_response(fd.get(), {.status = "431 Request Header Fields Too Large",
-                                      .content_type = "text/plain",
-                                      .body = "Request Header Fields Too Large",
-                                      .head_only = is_head_request_prefix(raw_req)});
-        return;
-    }
-    if (read_status == HttpReadStatus::Malformed) {
-        send_http_response(fd.get(), {.status = "400 Bad Request",
-                                      .content_type = "text/plain",
-                                      .body = "Bad Request",
-                                      .head_only = is_head_request_prefix(raw_req)});
-        return;
-    }
 
-    const size_t hdr_end = raw_req.find("\r\n\r\n");
-    if (hdr_end == std::string::npos) {
-        send_http_response(fd.get(), {.status = "400 Bad Request",
+    // Refusals before routing: plain text, and no CORS header because the origin is not checked yet.
+    auto refuse = [&](const char* status, std::string_view body) {
+        send_http_response(fd.get(), {.status = status,
                                       .content_type = "text/plain",
-                                      .body = "Bad Request",
+                                      .body = body,
                                       .head_only = is_head_request_prefix(raw_req)});
+    };
+    if (read_status == HttpReadStatus::HeadersTooLarge) {
+        refuse("431 Request Header Fields Too Large", "Request Header Fields Too Large");
+        return;
+    }
+    const size_t hdr_end = raw_req.find("\r\n\r\n");
+    if (read_status == HttpReadStatus::Malformed || hdr_end == std::string::npos) {
+        refuse("400 Bad Request", "Bad Request");
         return;
     }
     const std::string_view header_block(raw_req.data(), hdr_end + 2);
@@ -904,10 +899,7 @@ void ObsServer::handle_client(ScopedFd fd) {
     HttpRequestContext req{};
     if (!parse_http_request_line(header_block, req.line) ||
         !validate_http_header_block(header_block)) {
-        send_http_response(fd.get(), {.status = "400 Bad Request",
-                                      .content_type = "text/plain",
-                                      .body = "Bad Request",
-                                      .head_only = is_head_request_prefix(raw_req)});
+        refuse("400 Bad Request", "Bad Request");
         return;
     }
 
@@ -919,19 +911,11 @@ void ObsServer::handle_client(ScopedFd fd) {
     req.is_post = (req.line.method == "POST");
 
     if (host.duplicate || (!host.present && req.line.version == "HTTP/1.1")) {
-        send_http_response(fd.get(), {.status = "400 Bad Request",
-                                      .content_type = "text/plain",
-                                      .body = "Bad Request",
-                                      .origin = {},
-                                      .head_only = req.is_head});
+        refuse("400 Bad Request", "Bad Request");
         return;
     }
     if (host.present && !is_allowed_host(host.value, cfg_.host, cfg_.port)) {
-        send_http_response(fd.get(), {.status = "403 Forbidden",
-                                      .content_type = "text/plain",
-                                      .body = "Forbidden",
-                                      .origin = {},
-                                      .head_only = req.is_head});
+        refuse("403 Forbidden", "Forbidden");
         return;
     }
 

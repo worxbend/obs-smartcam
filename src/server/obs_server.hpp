@@ -128,8 +128,8 @@ private:
     int listen_fd_ = -1;
     int wake_fd_ = -1;
     std::atomic<bool> running_{false};
-    std::atomic<bool> calibrate_req_{false};
-    std::atomic<bool> calibrate_reset_req_{false};
+    enum class CalibrationRequest { None, Start, Reset };
+    std::atomic<CalibrationRequest> calibration_req_{CalibrationRequest::None}; // the last one wins
     std::atomic<bool> framing_reset_req_{false};
     std::atomic<int> manual_reaction_req_{0};
     std::thread accept_thread_;

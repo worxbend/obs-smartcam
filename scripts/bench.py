@@ -29,6 +29,7 @@ TICKS = os.sysconf("SC_CLK_TCK")
 CORES = os.cpu_count() or 1
 FPS = 30
 CLIP_SECONDS = 10
+KIB = {"MiB": 1024, "GiB": 1024 * 1024}
 PLAIN = ["--no-auto-frame", "--no-emotion", "--no-reactions"]
 
 # name: (flags, /video clients, model for --remove-background). Every feature is added to "base".
@@ -106,10 +107,12 @@ def gpu_counters(pid):
     """GPU engine seconds and VRAM MiB of one process. Several files can share one DRM client."""
     clients = {}
     for path in glob.glob(f"/proc/{pid}/fdinfo/*"):
-        info = dict(re.findall(r"^(drm-[\w-]+):\s*(\d+)", read(path), re.M))
+        # The kernel prints memory in the largest unit that divides it: "1500 KiB", but "2 MiB".
+        info = {key: int(value) * KIB.get(unit, 1)
+                for key, value, unit in re.findall(r"^(drm-[\w-]+):\s*(\d+)(?: (\w+))?", read(path), re.M)}
         if "drm-client-id" in info:
             clients[info["drm-client-id"]] = info
-    total = lambda key: sum(int(c.get(key, 0)) for c in clients.values())
+    total = lambda key: sum(c.get(key, 0) for c in clients.values())
     return {"compute": total("drm-engine-compute") / 1e9, "gfx": total("drm-engine-gfx") / 1e9,
             "vram": (total("drm-resident-vram") or total("drm-memory-vram")) / 1024}
 

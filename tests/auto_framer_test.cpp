@@ -2,7 +2,9 @@
 #include "capture/jpeg_encoder.hpp"
 #include "capture/video_worker.hpp"
 #include "features/auto_framer.hpp"
+#include "features/background.hpp"
 #include "features/frame_motion.hpp"
+#include "features/sharpen.hpp"
 #include "server/obs_server.hpp"
 #include "test_http_helpers.hpp"
 #include "shared_frame.hpp"
@@ -1840,6 +1842,40 @@ void test_resize_matches_reference() {
     }
 }
 
+// The person must not smear into the blurred background, on either side, when the mask is coarser than the blur.
+void test_blur_leaves_out_the_person_on_both_sides() {
+    constexpr int kW = 320, kH = 48, kMaskW = 32;
+    PersonMask mask{kMaskW, 1, std::vector<uint8_t>(kMaskW, 0)};
+    std::fill(mask.data.begin() + 9, mask.data.begin() + 23, uint8_t{255});
+    std::vector<uint8_t> src(static_cast<size_t>(kW * kH * 3)), dst(src.size());
+    for (size_t i = 0; i < src.size(); ++i) src[i] = mask.data[i / 3 % kW / (kW / kMaskW)] != 0 ? 0 : 200;
+    BackgroundStyle style;
+    style.kind = BackgroundKind::Blur;
+    BackgroundPainter(style).paint(src.data(), kW, kH, mask, dst.data());
+    for (size_t i = 0; i < dst.size(); ++i) {
+        const size_t x = i / 3 % kW;
+        if (x < 85 || x >= 235) CHECK(dst[i] >= 198);
+    }
+}
+
+// A pixel depends only on its neighbours, so cutting off the first column and row must not change the rest.
+// This catches mistakes where one block of pixels ends and the next begins.
+void test_sharpen_does_not_depend_on_position() {
+    constexpr size_t kW = 200, kH = 9;
+    std::vector<uint8_t> src(kW * kH * 3), cut;
+    for (size_t i = 0; i < src.size(); ++i) src[i] = static_cast<uint8_t>((i * 37 + i / 600 * 91) ^ (i >> 5));
+    for (size_t i = kW * 3; i < src.size(); ++i) {
+        if (i % (kW * 3) >= 3) cut.push_back(src[i]);
+    }
+    std::vector<uint8_t> whole(src.size()), part(cut.size());
+    sharpen_rgb(src.data(), kW, kH, 0.8f, whole.data());
+    sharpen_rgb(cut.data(), kW - 1, kH - 1, 0.8f, part.data());
+    CHECK(whole != src);
+    for (size_t y = 1; y < kH - 1; ++y) {
+        for (size_t i = 3; i < (kW - 1) * 3; ++i) CHECK(part[y * (kW - 1) * 3 + i] == whole[((y + 1) * kW + 1) * 3 + i]);
+    }
+}
+
 void test_capture_health_state_machine() {
     static_assert(CaptureHealth::kGrabStallSettleMs == 350);
     static_assert(CaptureHealth::kLogErrorThreshold == 4);
@@ -2855,6 +2891,8 @@ int main() {
     test_bilinear_crop_and_reset_clamps();
     test_b02_numerical_stability_and_overflow_safety();
     test_resize_matches_reference();
+    test_blur_leaves_out_the_person_on_both_sides();
+    test_sharpen_does_not_depend_on_position();
     test_capture_health_state_machine();
     test_b2_post_reset_blink_clamping_motion_and_blending();
     test_b02_motion_reset_invariants();

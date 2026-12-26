@@ -4,6 +4,7 @@
 #include "features/sharpen.hpp"
 #include "vision/background_remover.hpp"
 #include "vision/frame_sharpener.hpp"
+#include "vision/gpu_failover.hpp"
 #include "vision/emotion.hpp"
 #include "vision/face_detector.hpp"
 #include "vision/hand_detector.hpp"
@@ -21,6 +22,7 @@
 #include <limits>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -199,6 +201,29 @@ int main() {
         CHECK(other.find_person(dark.data(), photo.width, photo.height, after_pause) && after_pause.data == fresh.data);
     }
 
+    // Infinite model output is a failure, not a mask: on a pure green picture this tiny model answers
+    // "certainly a person" everywhere, which would show the room. The grey load probe stays finite.
+    {
+        const auto stem = std::filesystem::temp_directory_path() / ("smartcam_inf_model_" + std::to_string(::getpid()));
+        const std::string param = stem.string() + ".param", bin = stem.string() + ".bin";
+        std::ofstream(param) << "7767517\n4 4\n"
+                                "Input input 0 1 in0\n"
+                                "Crop two_channels 1 1 in0 a 2=0 3=192 4=192 5=2\n"
+                                "BinaryOp scale1 1 1 a b 0=2 1=1 2=3e38\n"
+                                "BinaryOp scale2 1 1 b out0 0=2 1=1 2=200\n";
+        std::ofstream(bin, std::ios::binary) << std::string(4, '\0');
+        BackgroundRemover broken{BackgroundStyle{}};
+        std::string err;
+        const bool loaded = broken.load_human_seg(param, bin, false, 1, err);
+        std::filesystem::remove(param);
+        std::filesystem::remove(bin);
+        CHECK(loaded);
+        std::vector<uint8_t> green(64 * 36 * 3, 0);
+        for (size_t i = 1; i < green.size(); i += 3) green[i] = 255;
+        PersonMask mask;
+        CHECK(!broken.find_person(green.data(), 64, 36, mask));
+    }
+
     // 0. Sharpening: flat areas stay put, edges gain contrast, and GPU and CPU agree
     {
         constexpr int kW = 321, kH = 182; // byte count is not a multiple of 4
@@ -220,7 +245,7 @@ int main() {
         CHECK(out[mid] < 80 && out[mid + 3] > 160);
 
         sharpen_rgb(img.data(), kW, kH, 0.7f, out.data());
-        for (const bool vulkan : {false, true}) {
+        for (const bool vulkan : {false, kAllowVulkan}) {
             FrameSharpener sharpener(0.7f, vulkan);
             if (vulkan && resolve_ncnn_backend(true, 1).use_vulkan) {
                 CHECK(sharpener.backend_label() != "CPU"); // a silent fallback would hide a broken shader
@@ -231,6 +256,13 @@ int main() {
             int worst = 0;
             for (size_t i = 0; i < img.size(); ++i) worst = std::max(worst, std::abs(int{got[i]} - int{out[i]}));
             CHECK(worst <= 1);
+
+            // An even size, which the GPU copies without a detour
+            std::vector<uint8_t> want(320 * kH * 3), even(want.size() + 1, 0xA5);
+            sharpen_rgb(img.data(), 320, kH, 0.7f, want.data());
+            sharpener.apply(img.data(), 320, kH, even.data());
+            CHECK(even.back() == 0xA5);
+            for (size_t i = 0; i < want.size(); ++i) CHECK(std::abs(int{even[i]} - int{want[i]}) <= 1);
         }
     }
 
@@ -833,6 +865,45 @@ int main() {
             CHECK(on_gpu == resolve_ncnn_backend(true, 2).use_vulkan);
             std::cout << "Hand backend: " << hd.backend_label() << "\n";
         }
+    }
+
+    // A GPU that keeps failing is replaced by the CPU, so no feature stays off until a restart
+    if (kAllowVulkan && resolve_ncnn_backend(true, 2).use_vulkan) {
+        FrameRGB photo;
+        CHECK(load_jpeg_file((models_dir / "test.jpg").string(), photo, err));
+        const auto file = [&](const char* name) { return (models_dir / name).string(); };
+        // `works` runs the model once and tells whether it gave a result.
+        const auto check_failover = [&](auto& model, const auto& works) {
+            const auto on_gpu = [&] { return model.backend_label().find("Vulkan") != std::string::npos; };
+            CHECK(on_gpu() && works());
+            model.fail_next_runs(GpuFailover::kMaxFailures - 1);
+            for (int i = 1; i < GpuFailover::kMaxFailures; ++i) CHECK(!works());
+            CHECK(works() && on_gpu()); // a success in between starts the count again
+            model.fail_next_runs(GpuFailover::kMaxFailures);
+            for (int i = 1; i < GpuFailover::kMaxFailures; ++i) CHECK(!works() && on_gpu());
+            CHECK(works() && !on_gpu());
+            CHECK(works());
+        };
+
+        std::string param;
+        std::vector<unsigned char> bin;
+        for (const auto& [kind, name] : {std::pair{FaceModelKind::Scrfd2_5gKps, "scrfd_2.5g_kps"},
+                                         {FaceModelKind::RetinaFace320, "RetinaFace_mobile320"}}) {
+            FaceDetector face;
+            CHECK(read_file_text(file(name) + ".ncnn.param", param) && read_file_bytes(file(name) + ".ncnn.bin", bin));
+            CHECK(face.load_from_memory(kind, param.c_str(), bin.data(), bin.size(), true, 2, err));
+            param.assign(param.size(), '?'); // only the weights must outlive loading
+            check_failover(face, [&] { return !face.detect_rgb(photo.data.data(), photo.width, photo.height).empty(); });
+        }
+
+        EmotionClassifier emotion;
+        CHECK(emotion.load(EmotionModelKind::MbfVaMtl, file("mbf_va_mtl.ncnn.param"), file("mbf_va_mtl.ncnn.bin"), true, 2, err));
+        check_failover(emotion, [&] { return emotion.predict_roi_rgb(photo.data.data(), photo.width, photo.height, 300, 80, 480, 300).top_confidence > 0.0f; });
+
+        // Threshold 0 finds "hands" in any picture
+        HandDetector hand;
+        CHECK(hand.load(file("palm_full.ncnn.param"), file("palm_full.ncnn.bin"), file("hand_full.ncnn.param"), file("hand_full.ncnn.bin"), true, 2, err));
+        check_failover(hand, [&] { return !hand.detect_rgb(photo.data.data(), photo.width, photo.height, 0.0f, 16).empty(); });
     }
 
     std::cout << "All vision detector, classifier, and ncnn_loader tests passed!\n";

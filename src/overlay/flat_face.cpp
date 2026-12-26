@@ -722,7 +722,12 @@ std::string build_json() {
             j += "{\"bounce\":" + tenths(p.bounce) + ",\"shake\":" + tenths(p.shake) + ",\"tilt\":" + tenths(p.tilt) +
                  ",\"talk\":" + std::to_string(p.talk) + ",\"eyes\":" + (p.eyes_move ? "1" : "0") + ",\"parts\":[";
             for (const auto& part : p.parts) {
-                j += part ? "[" + std::to_string(part->outline) + "," + std::to_string(part->rgb) + "]," : "0,";
+                if (part) {
+                    j += "[";
+                    j += std::to_string(part->outline) + "," + std::to_string(part->rgb) + "],";
+                } else {
+                    j += "0,";
+                }
             }
             j.back() = ']';
             j += "},";
@@ -730,7 +735,8 @@ std::string build_json() {
         j.back() = ']';
         j += ",\"emitters\":[";
         for (const Emitter& e : f.emitters) {
-            j += "[" + std::to_string(static_cast<int>(e.sprite)) + "," + std::to_string(e.rgb) + "," + tenths(e.x) + "," + tenths(e.y) + "," +
+            j += "[";
+            j += std::to_string(static_cast<int>(e.sprite)) + "," + std::to_string(e.rgb) + "," + tenths(e.x) + "," + tenths(e.y) + "," +
                  tenths(e.dx) + "," + tenths(e.dy) + "," + std::to_string(e.period_ms) + "," + std::to_string(e.phase_ms) + "," +
                  tenths(e.size) + "," + std::to_string(e.pose) + "],";
         }

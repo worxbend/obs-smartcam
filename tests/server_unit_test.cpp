@@ -396,6 +396,9 @@ void test_http_protocol_helpers() {
                                         "192.168.1.50", lan_cfg));
     CHECK(!is_allowed_origin_for_request(OriginHeader{true, false, "http://192.168.1.50:9999"}, "",
                                          "192.168.1.50:8787", lan_cfg));
+    // No port means port 80: another web server on this machine, not this one.
+    CHECK(!is_allowed_origin_for_request(OriginHeader{true, false, "http://192.168.1.50"}, "",
+                                         "192.168.1.50:8787", lan_cfg));
     CHECK(!is_allowed_origin_for_request(OriginHeader{true, false, "https://192.168.1.50:8787"}, "",
                                          "192.168.1.50:8787", lan_cfg));
     CHECK(!is_allowed_origin_for_request(OriginHeader{true, false, "HTTPS://192.168.1.50:8787"}, "",

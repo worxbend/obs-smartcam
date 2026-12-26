@@ -33,7 +33,7 @@ On Linux, opening a V4L2 webcam from an AI tool normally locks OBS Studio out of
 | **Animated Emotion Overlays** | `/emotion` *(alias `/`)* | **EmotiEffLib** 8-class facial expression classifier with neutral baseline calibration, hysteresis + hold smoothing, and **flat rounded-square faces** that blink, look around and morph between 40+ expressions at random. | `--emotion` / `--no-emotion` |
 | **Fluid, Flame & Fireball Masks** | `/mask`, `/camera` | Movement-reactive **Fluid Organic**, **Flame**, and **360° Comet Fireball** masks driven at 30 FPS by real-time face velocity + body motion — sloshing liquid ripples, wind-sheared flames, trailing meteor sparks, and 5 color palettes (`fire`, `blue`, `plasma`, `emerald`, `void`). | Always available |
 
-> Every module is independently toggleable — disabling `--no-emotion` or `--no-reactions` skips loading those neural networks completely.
+> Every module is independently toggleable — `--no-emotion` and `--no-reactions` skip loading those neural networks completely.
 
 ---
 
@@ -139,9 +139,9 @@ In **OBS Studio** (works identically in native OBS and **OBS Flatpak**), add **S
 
 > **Tip:** For raw MJPEG or single-frame capture, use `/video` or `/snapshot.jpg`. For file-based OBS Image Sources, pass `--out-svg /tmp/emotion.svg`. You can also build custom OBS URLs visually on the **[Interactive Microsite](https://worxbend.github.io/obs-smartcam/#obs-setup)**.
 
----
-
 > **Using many sources?** Browsers allow only 6 open connections per address, shared by all browser sources, and `/camera` alone needs 2. If an extra source stays blank, use `http://localhost:8787/...` instead of `127.0.0.1` for some of them.
+
+---
 
 ## 🙌 Hand Gesture Reactions
 
@@ -300,7 +300,7 @@ If background removal fails while running, only the new background is shown, nev
 |---|---|---|
 | `--host` / `-p, --port` | `127.0.0.1` / `8787` | HTTP / SSE / MJPEG server bind address. **`0.0.0.0` lets anyone on your network watch the webcam, with no login**; open it by IP address, machine name or a local name such as `obs.lan` (public domain names are refused) |
 | `--models-dir <dir>` | auto-detected | Directory containing `.ncnn.param` / `.ncnn.bin` files |
-| `--cpu` / `--threads <n>` | Vulkan GPU / `8` | Force CPU inference (Vulkan auto-falls back if unavailable) |
+| `--cpu` / `--threads <n>` | Vulkan GPU / `8` | Force CPU inference (happens by itself if Vulkan is unavailable or keeps failing) |
 | `--max-frames <n>` | `0` (unlimited) | Stop after N frames |
 | `-q, --quiet` | off | Suppress live terminal status line |
 

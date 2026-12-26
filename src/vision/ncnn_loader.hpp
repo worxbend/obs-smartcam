@@ -417,26 +417,11 @@ inline bool extract_ncnn_outputs(const ncnn::Net& net,
         opt_dl.staging_vkallocator = allocs.staging;
         opt_dl.use_packing_layout = false;
 
-        constexpr size_t kInlineSlots = 16;
-        ncnn::VkMat gpu_outs_inline[kInlineSlots];
-        uint8_t extract_ok_inline[kInlineSlots] = {};
-        uint8_t downloaded_inline[kInlineSlots] = {};
-
-        std::vector<ncnn::VkMat> gpu_outs_heap;
-        std::vector<uint8_t> extract_ok_heap;
-        std::vector<uint8_t> downloaded_heap;
-
-        ncnn::VkMat* gpu_outs = gpu_outs_inline;
-        uint8_t* extract_ok = extract_ok_inline;
-        uint8_t* downloaded_from_gpu = downloaded_inline;
-        if (count > kInlineSlots) {
-            gpu_outs_heap.resize(count);
-            extract_ok_heap.assign(count, 0);
-            downloaded_heap.assign(count, 0);
-            gpu_outs = gpu_outs_heap.data();
-            extract_ok = extract_ok_heap.data();
-            downloaded_from_gpu = downloaded_heap.data();
-        }
+        struct GpuOutput {
+            ncnn::VkMat mat; // empty when a CPU layer produced the output
+            bool extracted = false;
+        };
+        std::vector<GpuOutput> outputs(count);
         bool has_gpu_download = false;
 
         for (size_t i = 0; i < count; ++i) {
@@ -444,15 +429,14 @@ inline bool extract_ncnn_outputs(const ncnn::Net& net,
                 if (slots[i].required) return false;
                 continue;
             }
-            const int ret = ex.extract(slots[i].name, gpu_outs[i], cmd);
+            const int ret = ex.extract(slots[i].name, outputs[i].mat, cmd);
             if (ret != 0) {
                 if (slots[i].required) return false;
                 continue;
             }
-            extract_ok[i] = 1;
-            if (!gpu_outs[i].empty()) {
-                cmd.record_download(gpu_outs[i], *slots[i].dst, opt_dl);
-                downloaded_from_gpu[i] = 1;
+            outputs[i].extracted = true;
+            if (!outputs[i].mat.empty()) {
+                cmd.record_download(outputs[i].mat, *slots[i].dst, opt_dl);
                 has_gpu_download = true;
             }
         }
@@ -464,8 +448,8 @@ inline bool extract_ncnn_outputs(const ncnn::Net& net,
         }
 
         for (size_t i = 0; i < count; ++i) {
-            if (!extract_ok[i]) continue;
-            if (!downloaded_from_gpu[i]) {
+            if (!outputs[i].extracted) continue;
+            if (outputs[i].mat.empty()) {
                 // Producer layer ran on CPU and already populated host blob_mats.
                 if (ex.extract(slots[i].name, *slots[i].dst) != 0 && slots[i].required) {
                     return false;

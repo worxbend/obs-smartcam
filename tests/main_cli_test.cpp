@@ -1,6 +1,7 @@
 #include "capture/capture_health.hpp"
 #include "capture/jpeg_encoder.hpp"
 #include "cli_runtime.hpp"
+#include "test_hands.hpp"
 #include "test_macros.hpp"
 
 #include <cerrno>
@@ -511,6 +512,12 @@ struct FakeReactionTrigger {
     int64_t active_until_ms = 0;
     int expire_calls = 0;
 
+    ofe::ReactionState update(const std::vector<ofe::HandLandmarks>& hands, int, int, int64_t now_ms) {
+        st.hands_detected = static_cast<int>(hands.size());
+        expire_active(now_ms);
+        return st;
+    }
+
     bool expire_active(int64_t now_ms) {
         ++expire_calls;
         if (!st.active || now_ms < active_until_ms) {
@@ -713,6 +720,64 @@ void test_runtime_seams_and_capture_loss() {
         CHECK(r5.published_emotion);
         CHECK(emo_state.calibrating);
         CHECK(!emo_state.visible);
+    }
+
+    // A gesture seen just before the camera was lost must be held again afterwards: the outage is not hold time
+    {
+        const std::vector<ofe::HandLandmarks> thumbs_up{ofe::make_thumbs_up(320.0f, 240.0f)};
+        ofe::FrameMotionMeter motion;
+        FakeEmotionTrigger emo_trigger;
+        FakeCalibrator cal;
+        ofe::EmotionState emo_state{};
+        ofe::ReactionTrigger reactions;
+        ofe::FramingState last_framing{};
+        uint64_t framing_seq = 0;
+        bool framing_settled = false;
+        FakeControlPublisher pub;
+        ofe::CaptureLossContext<FakeEmotionTrigger, FakeCalibrator, ofe::ReactionTrigger, FakeControlPublisher>
+            ctx{
+                .emotion_enabled = false,
+                .reactions_active = true,
+                .reopening = true,
+                .frame_motion = motion,
+                .emotion_trigger = emo_trigger,
+                .calibrator = cal,
+                .emotion_state = emo_state,
+                .reaction_trigger = reactions,
+                .last_framing_state = last_framing,
+                .framing_seq = framing_seq,
+                .framing_settled = framing_settled,
+                .publisher = pub,
+            };
+
+        CHECK(reactions.update(thumbs_up, 640, 480, 1000).candidate_id == "thumbs_up");
+        const auto lost = ofe::settle_capture_loss_state(ctx, 1100);
+        CHECK(lost.published_reaction);
+        CHECK(pub.published_reactions.size() == 1 && pub.published_reactions.back().hands_detected == 0);
+        CHECK(!ofe::settle_capture_loss_state(ctx, 2100).published_reaction);
+
+        CHECK(!reactions.update(thumbs_up, 640, 480, 5000).active);
+        CHECK(!reactions.update(thumbs_up, 640, 480, 5700).active);
+        CHECK(reactions.update(thumbs_up, 640, 480, 5750).active);
+
+        // Late frames are not an outage: a slow camera can still hold a gesture
+        ofe::ReactionTrigger slow;
+        ofe::CaptureLossContext<FakeEmotionTrigger, FakeCalibrator, ofe::ReactionTrigger, FakeControlPublisher>
+            slow_ctx{
+                .reactions_active = true,
+                .frame_motion = motion,
+                .emotion_trigger = emo_trigger,
+                .calibrator = cal,
+                .emotion_state = emo_state,
+                .reaction_trigger = slow,
+                .last_framing_state = last_framing,
+                .framing_seq = framing_seq,
+                .framing_settled = framing_settled,
+                .publisher = pub,
+            };
+        slow.update(thumbs_up, 640, 480, 1000);
+        ofe::settle_capture_loss_state(slow_ctx, 1500);
+        CHECK(slow.update(thumbs_up, 640, 480, 2000).active);
     }
 
     // Control request polling helper

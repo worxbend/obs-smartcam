@@ -1,10 +1,14 @@
 #include "v4l2_camera.hpp"
 
+#include "capture/v4l2_util.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <charconv>
-#include <cstring>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 #include <fcntl.h>
 #include <filesystem>
 #include <limits>
@@ -12,7 +16,6 @@
 #include <new>
 #include <poll.h>
 #include <string_view>
-#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <system_error>
@@ -128,9 +131,7 @@ bool is_valid_v4l2_buffer(const v4l2_buffer& buf, size_t mapped_len, std::string
 }
 
 bool has_v4l2_streaming_capture_caps(const v4l2_capability& cap) {
-    const uint32_t caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS)
-                              ? cap.device_caps
-                              : cap.capabilities;
+    const uint32_t caps = v4l2_node_caps(cap);
     return (caps & V4L2_CAP_VIDEO_CAPTURE) != 0 &&
            (caps & V4L2_CAP_STREAMING) != 0;
 }
@@ -217,14 +218,6 @@ bool decode_mjpeg_into_scratch(void* tj_handle, const uint8_t* src, size_t len,
     return true;
 }
 
-int xioctl(int fd, unsigned long req, void* arg) {
-    int r;
-    do {
-        r = ::ioctl(fd, req, arg);
-    } while (r == -1 && errno == EINTR);
-    return r;
-}
-
 std::string fourcc_to_string(uint32_t fmt) {
     char s[5] = {
         static_cast<char>(fmt & 0xFF),
@@ -236,22 +229,12 @@ std::string fourcc_to_string(uint32_t fmt) {
     return std::string(s);
 }
 
-template <size_t N>
-std::string bounded_v4l2_string(const uint8_t (&arr)[N]) {
-    const char* p = reinterpret_cast<const char*>(arr);
-    return std::string(p, ::strnlen(p, N));
-}
-
 inline bool is_disconnect_errno(int e) {
     return e == ENODEV || e == ENXIO || e == ESHUTDOWN;
 }
 
 inline uint8_t clamp_u8(int v) {
     return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
-}
-
-std::string format_errno(int err_no) {
-    return std::generic_category().message(err_no);
 }
 
 bool parse_video_device_number(std::string_view name, uint64_t& out_num) {
@@ -322,9 +305,9 @@ std::vector<VideoDeviceInfo> list_video_devices() {
             VideoDeviceInfo info;
             info.index = static_cast<int>(result.size());
             info.path = dev_path;
-            info.name = bounded_v4l2_string(cap.card);
-            info.driver = bounded_v4l2_string(cap.driver);
-            info.bus_info = bounded_v4l2_string(cap.bus_info);
+            info.name = v4l2_string(cap.card);
+            info.driver = v4l2_string(cap.driver);
+            info.bus_info = v4l2_string(cap.bus_info);
 
             for (uint32_t idx = 0; idx < kMaxV4L2Formats; ++idx) {
                 v4l2_fmtdesc fmtdesc{};
@@ -355,13 +338,13 @@ bool load_jpeg_file(const std::string& path, FrameRGB& out, std::string& err) {
     FdGuard fd(::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
     if (fd.fd < 0) {
         const int err_no = errno;
-        err = "Failed to open JPEG file: " + path + " (" + format_errno(err_no) + ")";
+        err = "Failed to open JPEG file: " + path + " (" + errno_message(err_no) + ")";
         return false;
     }
     struct stat st{};
     if (::fstat(fd.fd, &st) != 0) {
         const int err_no = errno;
-        err = "Failed to stat JPEG file: " + path + " (" + format_errno(err_no) + ")";
+        err = "Failed to stat JPEG file: " + path + " (" + errno_message(err_no) + ")";
         return false;
     }
     if (!S_ISREG(st.st_mode)) {
@@ -390,7 +373,7 @@ bool load_jpeg_file(const std::string& path, FrameRGB& out, std::string& err) {
         if (n < 0) {
             const int err_no = errno;
             if (err_no == EINTR) continue;
-            err = "Failed to read JPEG file: " + path + " (" + format_errno(err_no) + ")";
+            err = "Failed to read JPEG file: " + path + " (" + errno_message(err_no) + ")";
             return false;
         }
         if (n == 0) {
@@ -402,6 +385,50 @@ bool load_jpeg_file(const std::string& path, FrameRGB& out, std::string& err) {
 
     return decode_mjpeg_frame(nullptr, buf.data(), buf.size(), 0, 0, out, err);
 }
+
+namespace {
+
+#ifdef __SSE2__
+// Decodes the first pairs of a YUYV row with exactly the arithmetic of decode_yuyv_frame() and returns
+// how many. Writes two bytes past them, so it always leaves at least one pair.
+size_t yuyv_row_to_rgb_sse2(const uint8_t* src, uint8_t* dst, size_t pairs) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i low_byte = _mm_set1_epi16(0x00FF);
+    const __m128i first_pixel = _mm_set1_epi64x(0x0000000000FFFFFF);
+    const __m128i second_pixel = _mm_set1_epi64x(0x0000FFFFFF000000);
+    // Four RGB0 pixels, stored without the zeros.
+    const auto store4 = [&](__m128i px, uint8_t* to) {
+        const __m128i rgb = _mm_or_si128(_mm_and_si128(px, first_pixel),
+                                         _mm_and_si128(_mm_srli_epi64(px, 8), second_pixel));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(to), rgb);
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(to + 6), _mm_srli_si128(rgb, 8));
+    };
+    size_t i = 0;
+    for (; i + 4 < pairs; i += 4, src += 16, dst += 24) {
+        const __m128i in = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+        const __m128i y = _mm_and_si128(in, low_byte);
+        const __m128i uv = _mm_sub_epi16(_mm_srli_epi16(in, 8), _mm_set1_epi16(128));
+        const __m128i u = _mm_shufflehi_epi16(_mm_shufflelo_epi16(uv, 0xA0), 0xA0); // once per pixel
+        const __m128i v = _mm_shufflehi_epi16(_mm_shufflelo_epi16(uv, 0xF5), 0xF5);
+        // The high half of (x << 8) * c is (x * c) >> 8, without overflowing 16 bits.
+        const __m128i r_off = _mm_mulhi_epi16(_mm_slli_epi16(v, 8), _mm_set1_epi16(359));
+        const __m128i b_off = _mm_mulhi_epi16(_mm_slli_epi16(u, 8), _mm_set1_epi16(454));
+        const __m128i g_sum = _mm_srai_epi32(_mm_madd_epi16(uv, _mm_set1_epi32(183 << 16 | 88)), 8);
+        const __m128i g_half = _mm_packs_epi32(g_sum, g_sum);
+        const __m128i g_off = _mm_unpacklo_epi16(g_half, g_half);
+
+        const __m128i r = _mm_packus_epi16(_mm_add_epi16(y, r_off), zero);
+        const __m128i g = _mm_packus_epi16(_mm_sub_epi16(y, g_off), zero);
+        const __m128i b = _mm_packus_epi16(_mm_add_epi16(y, b_off), zero);
+        const __m128i rg = _mm_unpacklo_epi8(r, g), b0 = _mm_unpacklo_epi8(b, zero);
+        store4(_mm_unpacklo_epi16(rg, b0), dst);
+        store4(_mm_unpackhi_epi16(rg, b0), dst + 12);
+    }
+    return i;
+}
+#endif
+
+} // namespace
 
 bool decode_yuyv_frame(const uint8_t* src, size_t len, int width, int height,
                        size_t bytesperline, FrameRGB& out) {
@@ -432,7 +459,11 @@ bool decode_yuyv_frame(const uint8_t* src, size_t len, int width, int height,
     for (int y = 0; y < height; ++y) {
         const uint8_t* row_src = src + static_cast<size_t>(y) * stride;
         uint8_t* row_dst = out.data.data() + static_cast<size_t>(y) * dst_row_bytes;
-        for (size_t i = 0; i < pairs_per_row; ++i) {
+        size_t i = 0;
+#ifdef __SSE2__
+        i = yuyv_row_to_rgb_sse2(row_src, row_dst, pairs_per_row);
+#endif
+        for (; i < pairs_per_row; ++i) {
             const int y0 = row_src[4 * i + 0];
             const int u = row_src[4 * i + 1] - 128;
             const int y1 = row_src[4 * i + 2];
@@ -490,7 +521,7 @@ bool V4L2Camera::negotiate_format(const std::string& device_path, int req_width,
         fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         if (xioctl(fd_, VIDIOC_G_FMT, &fmt) != 0) {
             const int err_no = errno;
-            err = "Failed to negotiate V4L2 format on " + device_path + ": " + format_errno(err_no);
+            err = "Failed to negotiate V4L2 format on " + device_path + ": " + errno_message(err_no);
             return false;
         }
         active_fmt = fmt;
@@ -544,7 +575,7 @@ bool V4L2Camera::map_capture_buffers(std::string& err) {
     req.memory = V4L2_MEMORY_MMAP;
     if (xioctl(fd_, VIDIOC_REQBUFS, &req) != 0) {
         const int err_no = errno;
-        err = "VIDIOC_REQBUFS failed: " + format_errno(err_no);
+        err = "VIDIOC_REQBUFS failed: " + errno_message(err_no);
         return false;
     }
     if (req.count < 2 || req.count > kMaxV4L2Buffers) {
@@ -561,7 +592,7 @@ bool V4L2Camera::map_capture_buffers(std::string& err) {
         buf.index = i;
         if (xioctl(fd_, VIDIOC_QUERYBUF, &buf) != 0) {
             const int err_no = errno;
-            err = "VIDIOC_QUERYBUF failed: " + format_errno(err_no);
+            err = "VIDIOC_QUERYBUF failed: " + errno_message(err_no);
             return false;
         }
         if (buf.length == 0) {
@@ -580,7 +611,7 @@ bool V4L2Camera::map_capture_buffers(std::string& err) {
         void* ptr = ::mmap(nullptr, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, buf.m.offset);
         if (ptr == MAP_FAILED) {
             const int err_no = errno;
-            err = "mmap failed: " + format_errno(err_no);
+            err = "mmap failed: " + errno_message(err_no);
             return false;
         }
         buffers_[i] = {ptr, buf.length};
@@ -610,14 +641,14 @@ bool V4L2Camera::open(const std::string& device_path, int req_width, int req_hei
     fd_ = ::open(device_path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
     if (fd_ < 0) {
         const int err_no = errno;
-        err = "Cannot open " + device_path + ": " + format_errno(err_no);
+        err = "Cannot open " + device_path + ": " + errno_message(err_no);
         return false;
     }
 
     struct stat st{};
     if (::fstat(fd_, &st) != 0) {
         const int err_no = errno;
-        err = "fstat failed on " + device_path + ": " + format_errno(err_no);
+        err = "fstat failed on " + device_path + ": " + errno_message(err_no);
         return false;
     }
     if (!S_ISCHR(st.st_mode)) {
@@ -628,7 +659,7 @@ bool V4L2Camera::open(const std::string& device_path, int req_width, int req_hei
     v4l2_capability cap{};
     if (xioctl(fd_, VIDIOC_QUERYCAP, &cap) != 0) {
         const int err_no = errno;
-        err = "VIDIOC_QUERYCAP failed on " + device_path + ": " + format_errno(err_no);
+        err = "VIDIOC_QUERYCAP failed on " + device_path + ": " + errno_message(err_no);
         return false;
     }
     if (!has_v4l2_streaming_capture_caps(cap)) {
@@ -647,7 +678,7 @@ bool V4L2Camera::open(const std::string& device_path, int req_width, int req_hei
     for (uint32_t i = 0; i < static_cast<uint32_t>(buffers_.size()); ++i) {
         int q_err = 0;
         if (!requeue_buffer(i, &q_err)) {
-            err = "VIDIOC_QBUF failed: " + format_errno(q_err);
+            err = "VIDIOC_QBUF failed: " + errno_message(q_err);
             return false;
         }
     }
@@ -655,7 +686,7 @@ bool V4L2Camera::open(const std::string& device_path, int req_width, int req_hei
     v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (xioctl(fd_, VIDIOC_STREAMON, &type) != 0) {
         const int err_no = errno;
-        err = "VIDIOC_STREAMON failed: " + format_errno(err_no);
+        err = "VIDIOC_STREAMON failed: " + errno_message(err_no);
         return false;
     }
     streaming_ = true;
@@ -763,7 +794,7 @@ bool V4L2Camera::wait_for_frame(int timeout_ms, std::string& err) {
     }
     if (pr < 0) {
         const int err_no = errno;
-        err = "Camera poll error: " + format_errno(err_no);
+        err = "Camera poll error: " + errno_message(err_no);
         return false;
     }
     if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
@@ -802,7 +833,7 @@ bool V4L2Camera::drain_latest_buffer(v4l2_buffer& out_latest, std::string& err) 
             if (is_disconnect_errno(dq_err)) {
                 disconnected_ = true;
             }
-            err = "VIDIOC_DQBUF failed: " + format_errno(dq_err);
+            err = "VIDIOC_DQBUF failed: " + errno_message(dq_err);
             return false;
         }
         if (buf.index >= buffers_.size()) {
@@ -821,7 +852,7 @@ bool V4L2Camera::drain_latest_buffer(v4l2_buffer& out_latest, std::string& err) 
             int q_err = 0;
             if (!requeue_buffer(buf.index, &q_err)) {
                 disconnected_ = true;
-                err = "VIDIOC_QBUF failed while draining: " + format_errno(q_err);
+                err = "VIDIOC_QBUF failed while draining: " + errno_message(q_err);
                 return false;
             }
             continue;
@@ -832,7 +863,7 @@ bool V4L2Camera::drain_latest_buffer(v4l2_buffer& out_latest, std::string& err) 
             latest_guard.hold(buf.index);
             if (!requeue_buffer(prev_index, &q_err)) {
                 disconnected_ = true;
-                err = "VIDIOC_QBUF failed while draining: " + format_errno(q_err);
+                err = "VIDIOC_QBUF failed while draining: " + errno_message(q_err);
                 return false;
             }
         } else {
@@ -896,7 +927,7 @@ bool V4L2Camera::grab_rgb(FrameRGB& out, int timeout_ms, std::string& err) {
     int q_err = 0;
     if (!requeue_buffer(latest.index, &q_err)) {
         disconnected_ = true;
-        err = "VIDIOC_QBUF failed: " + format_errno(q_err);
+        err = "VIDIOC_QBUF failed: " + errno_message(q_err);
         return false;
     }
     return ok;

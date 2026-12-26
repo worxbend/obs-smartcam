@@ -27,6 +27,7 @@ enum class FaceModelKind {
 };
 
 constexpr int kNumEmotions = 8;
+inline constexpr int kNeutralEmotionIndex = 5; // in the two lists below
 
 inline constexpr std::array<const char*, kNumEmotions> kEmotionNames = {
     "Anger",
@@ -53,7 +54,7 @@ inline constexpr std::array<const char*, kNumEmotions> kEmotionEmojis = {
 struct EmotionPrediction {
     std::array<float, kNumEmotions> logits{};
     std::array<float, kNumEmotions> probs{};
-    int top_index = 5; // Neutral
+    int top_index = kNeutralEmotionIndex;
     float top_confidence = 0.0f;
     bool has_va = false;
     float valence = 0.0f;

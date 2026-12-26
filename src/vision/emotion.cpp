@@ -1,4 +1,5 @@
 #include "vision/emotion.hpp"
+#include "vision/gpu_failover.hpp"
 #include "vision/ncnn_loader.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@ namespace ofe {
 
 struct EmotionClassifier::Impl {
     ncnn::Net net;
+    GpuFailover failover;
     float mean[3] = {127.5f, 127.5f, 127.5f};
     float norm[3] = {1.0f / 127.5f, 1.0f / 127.5f, 1.0f / 127.5f};
 };
@@ -60,78 +62,61 @@ bool EmotionClassifier::probe_inference() const {
     return true;
 }
 
-bool EmotionClassifier::load(EmotionModelKind kind, const std::string& param_path,
-                             const std::string& bin_path, bool use_vulkan,
-                             int cpu_threads, std::string& err) {
-    err.clear();
+void EmotionClassifier::unload() {
+    impl_->net.clear();
+    impl_->failover.reset(nullptr);
     loaded_ = false;
     model_name_.clear();
     backend_label_.clear();
-    prepare_metadata(kind);
+}
 
-    const bool ok = load_ncnn_net_with_probe(
-        impl_->net,
-        {"Emotion classifier", model_name_, use_vulkan, cpu_threads},
-        [&](std::string& attempt_err) {
-            return load_ncnn_net_files(impl_->net, param_path, bin_path, "emotion", attempt_err);
-        },
-        [&]() { return probe_inference(); },
-        err);
-    if (!ok) {
-        model_name_.clear();
+bool EmotionClassifier::load_net(const std::function<bool(std::string&)>& load, bool use_vulkan, int cpu_threads, std::string& err) {
+    err.clear();
+    if (!load_ncnn_net_with_probe(impl_->net, {"Emotion classifier", model_name_, use_vulkan, cpu_threads},
+                                  load, [this] { return probe_inference(); }, err)) {
+        unload();
         return false;
     }
-
     loaded_ = true;
     backend_label_ = format_ncnn_backend_label(model_name_, impl_->net);
+    impl_->failover.reset(nullptr);
+    if (impl_->net.opt.use_vulkan_compute) {
+        impl_->failover.reset([this, load, cpu_threads](std::string& e) { return load_net(load, false, cpu_threads, e); });
+    }
     return true;
+}
+
+void EmotionClassifier::fail_next_runs(int runs) { impl_->failover.fail_next_runs(runs); }
+
+bool EmotionClassifier::load(EmotionModelKind kind, const std::string& param_path,
+                             const std::string& bin_path, bool use_vulkan,
+                             int cpu_threads, std::string& err) {
+    prepare_metadata(kind);
+    return load_net([this, param_path, bin_path](std::string& attempt_err) {
+        return load_ncnn_net_files(impl_->net, param_path, bin_path, "emotion", attempt_err);
+    }, use_vulkan, cpu_threads, err);
 }
 
 bool EmotionClassifier::load_from_memory(EmotionModelKind kind, const EmbeddedModelData& model,
                                          bool use_vulkan, int cpu_threads, std::string& err) {
-    err.clear();
-    loaded_ = false;
-    model_name_.clear();
-    backend_label_.clear();
-    prepare_metadata(kind);
-
+    unload();
     if (!validate_ncnn_embedded_model(model, "emotion", err)) {
-        impl_->net.clear();
-        model_name_.clear();
         return false;
     }
-
-    const bool ok = load_ncnn_net_with_probe(
-        impl_->net,
-        {"Emotion classifier", model_name_, use_vulkan, cpu_threads},
-        [&](std::string& attempt_err) {
-            return load_ncnn_net_memory(impl_->net,
-                                        reinterpret_cast<const char*>(model.param_data), model.param_size,
-                                        model.bin_data, model.bin_size, model_name_.c_str(), attempt_err);
-        },
-        [&]() { return probe_inference(); },
-        err);
-    if (!ok) {
-        model_name_.clear();
-        return false;
-    }
-
-    loaded_ = true;
-    backend_label_ = format_ncnn_backend_label(model_name_, impl_->net);
-    return true;
+    prepare_metadata(kind);
+    // The weights stay with the caller, but the param text is needed only while loading: keep a copy.
+    const std::string param(reinterpret_cast<const char*>(model.param_data), model.param_size);
+    return load_net([this, param, bin = model.bin_data, bin_size = model.bin_size](std::string& attempt_err) {
+        return load_ncnn_net_memory(impl_->net, param.data(), param.size(), bin, bin_size, model_name_.c_str(), attempt_err);
+    }, use_vulkan, cpu_threads, err);
 }
 
 bool EmotionClassifier::load_from_memory(EmotionModelKind kind, const char* param_mem,
                                          const unsigned char* bin_mem, size_t bin_size,
                                          bool use_vulkan, int cpu_threads, std::string& err) {
-    err.clear();
-    loaded_ = false;
-    model_name_.clear();
-    backend_label_.clear();
-
     size_t param_len = 0;
     if (!validate_ncnn_memory_buffers(param_mem, bin_mem, bin_size, param_len, "emotion", err)) {
-        impl_->net.clear();
+        unload();
         return false;
     }
 
@@ -169,7 +154,7 @@ EmotionPrediction EmotionClassifier::predict_roi_rgb(const uint8_t* rgb, int fra
 
     ncnn::Mat out;
     const NcnnOutputSlot slot{"out0", &out, true};
-    if (!extract_ncnn_outputs(impl_->net, "in0", in, &slot, 1)) {
+    if (!impl_->failover.run("emotion detection", [&] { return extract_ncnn_outputs(impl_->net, "in0", in, &slot, 1); })) {
         return pred;
     }
 

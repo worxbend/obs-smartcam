@@ -1,8 +1,10 @@
 #include "overlay/flat_art.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <utility>
 
 namespace ofe {
@@ -61,10 +63,47 @@ struct Canvas {
     double scale, ox, oy;
 };
 
+// Extent of a set of points in the picture, and the pixels it touches.
+struct Bounds {
+    double lx = 1e9, ly = 1e9, hx = -1e9, hy = -1e9;
+
+    void add(const Canvas& c, const std::vector<ArtPoint>& points) {
+        for (const ArtPoint& p : points) {
+            lx = std::min(lx, c.ox + p.x * c.scale);
+            hx = std::max(hx, c.ox + p.x * c.scale);
+            ly = std::min(ly, c.oy + p.y * c.scale);
+            hy = std::max(hy, c.oy + p.y * c.scale);
+        }
+    }
+    struct Pixels {
+        int x0, y0, x1, y1; // x1 and y1 are one past the last
+        bool empty() const { return x1 <= x0 || y1 <= y0; }
+    };
+    Pixels pixels(const Canvas& c) const {
+        const auto clip = [](double v, int max) { return static_cast<int>(std::clamp(v, 0.0, static_cast<double>(max))); };
+        return {clip(std::floor(lx), c.width), clip(std::floor(ly), c.height), clip(std::ceil(hx), c.width), clip(std::ceil(hy), c.height)};
+    }
+};
+
 struct Scratch {
     std::vector<float> acc; // all zero between shapes
     std::vector<std::pair<int, int>> touched;
 };
+
+// First column from `x` to `last` whose value is not zero, or last + 1. Checking blocks of 16 first lets
+// the compiler use vector instructions; full-screen shapes have rows that are almost entirely zero.
+int next_change(const float* row, int x, int last) {
+    constexpr int kBlock = 16;
+    for (; last - x >= kBlock; x += kBlock) {
+        std::array<uint32_t, kBlock> bits;
+        std::memcpy(bits.data(), row + x, sizeof(bits));
+        uint32_t any = 0;
+        for (const uint32_t b : bits) any |= b;
+        if (any != 0) break;
+    }
+    while (x <= last && row[x] == 0.0f) ++x;
+    return x;
+}
 
 // Mixes one color into `count` pixels. Four pixels at a time let the compiler use vector instructions.
 void blend_span(uint8_t* px, int count, const float (&color)[4], float a) {
@@ -87,18 +126,11 @@ void fill_shape(const Canvas& canvas, const ArtShape& s, Scratch& scratch) {
     const auto& [rgb, width, height, scale, ox, oy] = canvas;
     auto& [acc, touched] = scratch;
     if (s.points.size() < 3 || ((s.argb | s.bottom) >> 24) == 0) return;
-    double lx = 1e9, ly = 1e9, hx = -1e9, hy = -1e9;
-    for (const ArtPoint& p : s.points) {
-        lx = std::min(lx, ox + p.x * scale);
-        hx = std::max(hx, ox + p.x * scale);
-        ly = std::min(ly, oy + p.y * scale);
-        hy = std::max(hy, oy + p.y * scale);
-    }
-    const auto to_pixel = [](double v, int max) { return static_cast<int>(std::clamp(v, 0.0, static_cast<double>(max))); };
-    const int x0 = to_pixel(std::floor(lx), width), x1 = to_pixel(std::ceil(hx), width);
-    const int y0 = to_pixel(std::floor(ly), height), y1 = to_pixel(std::ceil(hy), height);
-    const int bw = x1 - x0, bh = y1 - y0;
-    if (bw <= 0 || bh <= 0) return;
+    Bounds bounds;
+    bounds.add(canvas, s.points);
+    const Bounds::Pixels box = bounds.pixels(canvas);
+    if (box.empty()) return;
+    const int x0 = box.x0, y0 = box.y0, bw = box.x1 - x0, bh = box.y1 - y0;
 
     const size_t stride = static_cast<size_t>(bw) + 2;
     if (acc.size() < stride * static_cast<size_t>(bh)) acc.resize(stride * static_cast<size_t>(bh), 0.0f);
@@ -110,7 +142,7 @@ void fill_shape(const Canvas& canvas, const ArtShape& s, Scratch& scratch) {
     for (int y = 0; y < bh; ++y) {
         const auto [first, last] = touched[static_cast<size_t>(y)];
         if (first > last) continue;
-        const float down = s.bottom == s.argb ? 0.0f : static_cast<float>(std::clamp((y0 + y + 0.5 - ly) / (hy - ly), 0.0, 1.0));
+        const float down = s.bottom == s.argb ? 0.0f : static_cast<float>(std::clamp((y0 + y + 0.5 - bounds.ly) / (bounds.hy - bounds.ly), 0.0, 1.0));
         float color[4]; // R, G, B, A
         for (int c = 0; c < 4; ++c) {
             const int shift = c == 3 ? 24 : 16 - 8 * c;
@@ -124,8 +156,7 @@ void fill_shape(const Canvas& canvas, const ArtShape& s, Scratch& scratch) {
             sum += row[x];
             row[x] = 0.0f;
             // Coverage only changes at edges, so everything up to the next one is blended together.
-            int end = x + 1;
-            while (end <= last && row[end] == 0.0f) ++end;
+            const int end = next_change(row, x + 1, last);
             const int count = std::min(end, bw) - x;
             const float a = std::min(1.0f, std::abs(sum)) * color[3] / 255.0f;
             if (count > 0 && a >= 0.002f) blend_span(px, count, color, a);
@@ -147,7 +178,7 @@ double art_noise(uint32_t slot, uint32_t item, uint32_t channel) {
 
 void fill_shapes(uint8_t* rgb, int width, int height, const ArtShapes& shapes, double scale, double ox, double oy) {
     const Canvas canvas{rgb, width, height, scale, ox, oy};
-    Scratch scratch;
+    thread_local Scratch scratch; // up to 8 MB for a full HD frame, so not cleared again for every call
     std::vector<uint8_t> before;
     for (size_t i = 0; i < shapes.size();) {
         size_t end = i + 1;
@@ -158,18 +189,9 @@ void fill_shapes(uint8_t* rgb, int width, int height, const ArtShapes& shapes, d
             continue;
         }
         // Draw the group solid, then mix with what was there before.
-        double lx = 1e9, ly = 1e9, hx = -1e9, hy = -1e9;
-        for (size_t k = i; k < end; ++k) {
-            for (const ArtPoint& p : shapes[k].points) {
-                lx = std::min(lx, ox + p.x * scale);
-                hx = std::max(hx, ox + p.x * scale);
-                ly = std::min(ly, oy + p.y * scale);
-                hy = std::max(hy, oy + p.y * scale);
-            }
-        }
-        const auto to_pixel = [](double v, int max) { return static_cast<int>(std::clamp(v, 0.0, static_cast<double>(max))); };
-        const int x0 = to_pixel(std::floor(lx), width), x1 = to_pixel(std::ceil(hx), width);
-        const int y0 = to_pixel(std::floor(ly), height), y1 = to_pixel(std::ceil(hy), height);
+        Bounds bounds;
+        for (size_t k = i; k < end; ++k) bounds.add(canvas, shapes[k].points);
+        const auto [x0, y0, x1, y1] = bounds.pixels(canvas);
         if (x1 <= x0 || y1 <= y0 || opacity <= 0.0) {
             i = end;
             continue;

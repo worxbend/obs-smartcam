@@ -341,7 +341,7 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
         emojiWrap.classList.remove("unicode");
         showEmotion(currentEmotion);
       })
-      .catch(() => {}) // tried again on the next connection
+      .catch(() => {}) // tried again on the next connection or emotion
       .finally(() => { artLoading = false; });
   }
 
@@ -417,6 +417,7 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
       currentEmotion = emo;
       switchedAt = Math.floor(performance.now());
       showEmotion(emo);
+      loadArt(); // in case it failed while the connection stayed up
     }
     startAnimation();
 

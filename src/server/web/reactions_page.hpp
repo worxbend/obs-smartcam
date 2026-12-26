@@ -628,7 +628,7 @@ inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
         art = data;
         startLoop();
       })
-      .catch(() => {}) // tried again on the next connection
+      .catch(() => {}) // tried again on the next connection or reaction
       .finally(() => { artLoading = false; });
   }
 

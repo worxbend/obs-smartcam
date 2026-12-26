@@ -314,7 +314,7 @@ ReactionTrigger::ReactionTrigger(const ReactionConfig& cfg) : cfg_(cfg) {
 }
 
 std::array<HandPose, 2> ReactionTrigger::update_live_hand_feedback(
-    const std::vector<HandLandmarks>& hands, int frame_w, int frame_h, int64_t now_ms) {
+    const std::vector<HandLandmarks>& hands, int64_t now_ms) {
     state_.enabled = true;
     state_.hands_detected = static_cast<int>(hands.size());
     state_.hand_poses.clear();
@@ -329,26 +329,35 @@ std::array<HandPose, 2> ReactionTrigger::update_live_hand_feedback(
     }
     state_.timestamp_ms = now_ms;
     ++state_.seq;
-
-    if (!hands.empty() && frame_w > 0 && frame_h > 0) {
-        float ax = 0.0f;
-        float ay = 0.0f;
-        int valid_anchors = 0;
-        for (const auto& h : hands) {
-            if (std::isfinite(h.cx) && std::isfinite(h.cy)) {
-                ax += h.cx;
-                ay += h.cy;
-                ++valid_anchors;
-            }
-        }
-        if (valid_anchors > 0) {
-            state_.anchor_x = clamp_finite(
-                (ax / static_cast<float>(valid_anchors)) / static_cast<float>(frame_w), 0.05f, 0.95f, 0.5f);
-            state_.anchor_y = clamp_finite(
-                (ay / static_cast<float>(valid_anchors)) / static_cast<float>(frame_h), 0.05f, 0.95f, 0.5f);
-        }
-    }
     return first_poses;
+}
+
+// A one-hand gesture is anchored at its own hand, everything else in the middle of all hands.
+void ReactionTrigger::update_anchor(const std::vector<HandLandmarks>& hands, const std::array<HandPose, 2>& poses,
+                                    ReactionKind candidate, int frame_w, int frame_h) {
+    if (frame_w <= 0 || frame_h <= 0) return;
+    const auto makes_candidate = [&](size_t i) {
+        return i < poses.size() && candidate != ReactionKind::None && single_hand_reaction(poses[i]) == candidate;
+    };
+    bool one_hand = false;
+    for (size_t i = 0; i < hands.size(); ++i) one_hand |= makes_candidate(i);
+
+    float ax = 0.0f;
+    float ay = 0.0f;
+    int valid_anchors = 0;
+    for (size_t i = 0; i < hands.size(); ++i) {
+        const HandLandmarks& h = hands[i];
+        if ((one_hand && !makes_candidate(i)) || !std::isfinite(h.cx) || !std::isfinite(h.cy)) continue;
+        ax += h.cx;
+        ay += h.cy;
+        ++valid_anchors;
+    }
+    if (valid_anchors > 0) {
+        state_.anchor_x = clamp_finite(
+            (ax / static_cast<float>(valid_anchors)) / static_cast<float>(frame_w), 0.05f, 0.95f, 0.5f);
+        state_.anchor_y = clamp_finite(
+            (ay / static_cast<float>(valid_anchors)) / static_cast<float>(frame_h), 0.05f, 0.95f, 0.5f);
+    }
 }
 
 void ReactionTrigger::handle_no_candidate(int64_t now_ms) {
@@ -426,7 +435,7 @@ ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
     has_last_ms_ = true;
     last_ms_ = now_ms;
 
-    const std::array<HandPose, 2> first_poses = update_live_hand_feedback(hands, frame_w, frame_h, now_ms);
+    const std::array<HandPose, 2> first_poses = update_live_hand_feedback(hands, now_ms);
 
     if (state_.active && now_ms >= active_until_ms_) {
         state_.active = false;
@@ -435,6 +444,7 @@ ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
     const size_t top_n = std::min<size_t>(hands.size(), first_poses.size());
     const ReactionKind cand =
         detect_reaction_candidate_from_poses(hands, std::span<const HandPose>(first_poses.data(), top_n));
+    update_anchor(hands, first_poses, cand, frame_w, frame_h);
     if (cand == ReactionKind::None) {
         handle_no_candidate(now_ms);
         return state_;

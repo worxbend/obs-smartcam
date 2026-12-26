@@ -5,6 +5,7 @@
 # Optional env vars:
 #   SMARTCAM_VERSION=v0.5.0   Pin a specific release tag (default: latest)
 #   INSTALL_DIR=/usr/local/bin Target installation directory
+{ # With curl | sh, nothing runs until the closing brace on the last line has arrived.
 set -eu
 
 REPO="worxbend/obs-smartcam"
@@ -163,7 +164,8 @@ BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 TMP_DIR="$(mktemp -d)"
 
 log "Downloading ${ASSET} (${TAG})..."
-curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 3 -fL --progress-bar "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}" || err "Failed to download ${ASSET} from ${BASE_URL}/${ASSET}"
+# Gives up on a stalled transfer, not on a slow connection.
+curl --proto '=https' --tlsv1.2 --connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 -fL --progress-bar "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}" || err "Failed to download ${ASSET} from ${BASE_URL}/${ASSET}"
 
 log "Verifying SHA-256 checksum..."
 if curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 3 -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt"; then
@@ -210,12 +212,14 @@ check_target_dir_not_root
 TMP_TARGET="$(mktemp "${TARGET_PREFIX}/.${BIN_NAME}.XXXXXX")"
 cp -- "${TMP_DIR}/${ASSET}" "${TMP_TARGET}"
 chmod 0755 -- "${TMP_TARGET}"
+# Checked before a working older version is replaced.
+VERSION_OUT="$("${TMP_TARGET}" --version 2>&1)" || err "The downloaded program does not run here (it needs glibc 2.35 or newer): ${VERSION_OUT}"
 [ ! -d "${TARGET_PREFIX}/${BIN_NAME}" ] || err "Installation target is an existing directory: ${TARGET_PREFIX}/${BIN_NAME}"
 mv -f -- "${TMP_TARGET}" "${TARGET_PREFIX}/${BIN_NAME}"
 TMP_TARGET=""
 
 log "Installed to ${TARGET_PREFIX}/${BIN_NAME}"
-"${TARGET_PREFIX}/${BIN_NAME}" --version || true
+printf '%s\n' "${VERSION_OUT}"
 
 case ":${PATH:-}:" in
   *":${TARGET_DIR}:"*|*":${TARGET_DIR}/:"*|*":${RESOLVED_TARGET_DIR}:"*|*":${RESOLVED_TARGET_DIR}/:"*) ;;
@@ -229,3 +233,4 @@ printf '\nQuick Start:\n'
 printf '  %s --list-devices\n' "${BIN_NAME}"
 printf '  %s --device 0 --quiet\n' "${BIN_NAME}"
 printf '  OBS Browser Sources: http://127.0.0.1:8787/camera?mirror=1  |  /reactions?mirror=1  |  /emotion\n'
+}

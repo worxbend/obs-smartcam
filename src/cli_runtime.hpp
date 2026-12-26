@@ -19,8 +19,6 @@
 
 namespace ofe {
 
-inline constexpr int kNeutralEmotionIndex = 5;
-
 inline int sanitize_emotion_index(int index) {
     return (index >= 0 && index < kNumEmotions) ? index : kNeutralEmotionIndex;
 }
@@ -301,6 +299,7 @@ struct CaptureLossContext {
     bool auto_frame_enabled = true;
     bool emotion_enabled = false;
     bool reactions_active = false;
+    bool reopening = false; // the camera is gone; false while frames are only late, e.g. at 1 FPS
     FrameMotionMeter& frame_motion;
     EmotionTriggerT& emotion_trigger;
     CalibratorT& calibrator;
@@ -333,9 +332,15 @@ inline CaptureLossSettleResult settle_capture_loss_state(
         }
     }
 
-    if (ctx.reactions_active &&
-        expire_reaction_if_elapsed(ctx.reaction_trigger, ctx.publisher, now_ms)) {
-        res.published_reaction = true;
+    if (ctx.reactions_active) {
+        if (ctx.reopening && ctx.reaction_trigger.state().hands_detected > 0) {
+            // The hands are out of view now. Otherwise the outage would count as holding the gesture.
+            ctx.reaction_trigger.update({}, 0, 0, now_ms);
+            ctx.publisher.publish_reaction(ctx.reaction_trigger.state());
+            res.published_reaction = true;
+        } else {
+            res.published_reaction = expire_reaction_if_elapsed(ctx.reaction_trigger, ctx.publisher, now_ms);
+        }
     }
 
     if (!ctx.framing_settled) {

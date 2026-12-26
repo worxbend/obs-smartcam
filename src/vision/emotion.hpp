@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -35,7 +36,8 @@ public:
                           const unsigned char* bin_mem, size_t bin_size,
                           bool use_vulkan, int cpu_threads, std::string& err);
 
-    // Classify a cropped face region inside an RGB24 frame.
+    // Classify a cropped face region inside an RGB24 frame. If it fails, top_confidence is 0.
+    // On the GPU, call from one thread at a time: if it keeps failing, the model moves to the CPU.
     EmotionPrediction predict_roi_rgb(const uint8_t* rgb, int frame_w, int frame_h,
                                       int x1, int y1, int x2, int y2) const;
 
@@ -43,8 +45,14 @@ public:
     std::string model_name() const { return model_name_; }
     std::string backend_label() const { return backend_label_; }
 
+    // For tests: the next `runs` model runs on the GPU fail.
+    void fail_next_runs(int runs);
+
 private:
     void prepare_metadata(EmotionModelKind kind);
+    // Loads what prepare_metadata() described with `load`, which is kept to repeat it on the CPU.
+    bool load_net(const std::function<bool(std::string&)>& load, bool use_vulkan, int cpu_threads, std::string& err);
+    void unload();
     bool probe_inference() const;
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -308,22 +308,17 @@ public:
     }
 
     int run() {
+        // Also when an exception ends the session: --out-svg must not keep showing the last emoji.
         struct EmotionShutdownGuard {
-            LiveSessionPipeline* pipeline;
-            explicit EmotionShutdownGuard(LiveSessionPipeline* p) : pipeline(p) {}
+            LiveSessionPipeline& pipeline;
             ~EmotionShutdownGuard() {
-                if (!pipeline) {
-                    return;
-                }
                 try {
-                    pipeline->reset_emotion_on_shutdown();
+                    pipeline.reset_emotion_on_shutdown();
                 } catch (...) {
                 }
             }
-            EmotionShutdownGuard(const EmotionShutdownGuard&) = delete;
-            EmotionShutdownGuard& operator=(const EmotionShutdownGuard&) = delete;
         };
-        EmotionShutdownGuard emotion_shutdown_guard{this};
+        const EmotionShutdownGuard emotion_shutdown_guard{*this};
 
         if (!stop_requested()) {
             start_initial_calibration();
@@ -362,14 +357,7 @@ public:
             const int64_t now_ms = steady_now_ms();
 
             const ofe::FramingResult framing = update_framing_and_video(frame, det.faces, now_ms);
-            if (stop_requested()) {
-                break;
-            }
             process_analysis(LiveFrameContext{frame, det.faces, framing, now_ms});
-            if (stop_requested()) {
-                break;
-            }
-
             update_telemetry_and_print(det.elapsed_ms, framing.state.zoom, now_ms);
 
             if (cfg_.max_frames > 0 && frame_count_ >= static_cast<uint64_t>(cfg_.max_frames)) {
@@ -446,8 +434,9 @@ private:
         }
     }
 
-    void settle_capture_loss(int64_t now_ms) {
-        if (analysis_) {
+    void settle_capture_loss(int64_t now_ms, bool reopening) {
+        // At 1 or 2 FPS every wait for a frame looks like a stall, so a stall must not drop results.
+        if (analysis_ && reopening) {
             analysis_->discard();
         }
         ofe::CaptureLossContext<ofe::EmotionTrigger, ofe::NeutralCalibrator,
@@ -457,6 +446,7 @@ private:
                 .auto_frame_enabled = effective_framing_.enabled,
                 .emotion_enabled = cfg_.enable_emotion,
                 .reactions_active = models_.reactions_active,
+                .reopening = reopening,
                 .frame_motion = frame_motion_,
                 .emotion_trigger = emotion_trigger_,
                 .calibrator = calibrator_,
@@ -471,12 +461,8 @@ private:
     }
 
     CaptureAction attempt_camera_reopen() {
-        if (stop_requested()) {
-            return CaptureAction::Stopped;
-        }
-
         const int64_t now_ms = steady_now_ms();
-        settle_capture_loss(now_ms);
+        settle_capture_loss(now_ms, true);
 
         const ofe::ReopenDecision plan = capture_health_.plan_reopen(now_ms);
         if (plan.action == ofe::ReopenAction::FatalExit) {
@@ -525,7 +511,7 @@ private:
             return attempt_camera_reopen();
         }
         if (decision.should_settle) {
-            settle_capture_loss(now_ms);
+            settle_capture_loss(now_ms, false);
         }
         if (decision.backoff_ms > 0 && !sleep_interruptible_ms(decision.backoff_ms)) {
             return CaptureAction::Stopped;
@@ -574,7 +560,7 @@ private:
             case CaptureAction::Stopped:
                 return false;
             case CaptureAction::Reconnected:
-                frame_motion_.reset();
+                last_frame_ms_ = 0; // the outage is not a frame interval, so keep it out of the FPS display
                 return sync_video_worker_dimensions();
             case CaptureAction::Retry:
                 return true;
@@ -648,8 +634,11 @@ private:
         if (request.emotion_roi) {
             const ofe::PixelRoi& roi = *request.emotion_roi;
             const auto t0 = Clock::now();
-            result.emotion = models_.classifier->predict_roi_rgb(
+            const ofe::EmotionPrediction prediction = models_.classifier->predict_roi_rgb(
                 frame.data.data(), frame.width, frame.height, roi.x1, roi.y1, roi.x2, roi.y2);
+            if (prediction.top_confidence > 0.0f) { // a failed run is not a face without expression
+                result.emotion = prediction;
+            }
             result.emotion_ms = elapsed_ms(t0);
         }
         if (request.hands) {
@@ -668,7 +657,7 @@ private:
         }
         ofe::AnalysisResult result = analysis_->take_result().value_or(ofe::AnalysisResult{});
         if (emotion_active_) {
-            apply_emotion(fctx, result.emotion);
+            apply_emotion(fctx, result);
         }
         if (hands_active_) {
             if (result.hands) {
@@ -708,24 +697,27 @@ private:
                static_cast<size_t>(fctx.framing.tracked_face_index) < fctx.faces.size();
     }
 
-    void apply_emotion(const LiveFrameContext& fctx, const std::optional<ofe::EmotionPrediction>& prediction) {
-        if (!has_tracked_face(fctx)) {
+    void apply_emotion(const LiveFrameContext& fctx, const ofe::AnalysisResult& result) {
+        const std::optional<ofe::EmotionPrediction>& prediction = result.emotion;
+        const bool failed = !prediction && result.emotion_ms > 0.0;
+        // While the model fails, the last emotion fades like without a face instead of staying forever.
+        if (!has_tracked_face(fctx) || failed) {
             emotion_state_ = emotion_trigger_.update_no_face(fctx.now_ms);
             emotion_state_.calibrating = calibrator_.is_calibrating();
-        } else {
-            if (prediction && calibrator_.is_calibrating()) {
-                const bool finished = calibrator_.feed_sample(*prediction, fctx.now_ms);
-                emotion_state_ = emotion_trigger_.update_no_face(fctx.now_ms);
-                emotion_state_.calibrating = !finished;
-                if (finished && !cfg_.quiet) {
-                    print_calibration_result();
-                }
-            } else if (prediction) {
-                const ofe::EmotionPrediction pred =
-                    calibrator_.is_calibrated() ? calibrator_.apply(*prediction) : *prediction;
-                emotion_state_ = emotion_trigger_.update(pred, fctx.framing.state.face, fctx.now_ms);
-                emotion_state_.calibrating = false;
+        } else if (prediction && calibrator_.is_calibrating()) {
+            const bool finished = calibrator_.feed_sample(*prediction, fctx.now_ms);
+            emotion_state_ = emotion_trigger_.update_no_face(fctx.now_ms);
+            emotion_state_.calibrating = !finished;
+            if (finished && !cfg_.quiet) {
+                print_calibration_result();
             }
+        } else if (prediction) {
+            const ofe::EmotionPrediction pred =
+                calibrator_.is_calibrated() ? calibrator_.apply(*prediction) : *prediction;
+            emotion_state_ = emotion_trigger_.update(pred, fctx.framing.state.face, fctx.now_ms);
+            emotion_state_.calibrating = false;
+        }
+        if (has_tracked_face(fctx)) {
             // The face moves between predictions, so overlays need its position on every frame.
             emotion_state_.face_box = fctx.framing.state.face;
             emotion_state_.framed_box = fctx.framing.state.face_rel;
@@ -820,6 +812,22 @@ private:
     int exit_code_ = 0;
     std::unique_ptr<ofe::AnalysisWorker> analysis_; // last: its thread uses the members above
 };
+
+// Runs on the video worker. Either argument may be null, but not both.
+ofe::AsyncVideoWorker::FrameFilter make_video_filter(ofe::BackgroundRemover* remover, ofe::FrameSharpener* sharpener) {
+    if (!sharpener) {
+        return [remover](const uint8_t* src, int w, int h, uint8_t* dst) { remover->apply(src, w, h, dst); };
+    }
+    if (!remover) {
+        return [sharpener](const uint8_t* src, int w, int h, uint8_t* dst) { sharpener->apply(src, w, h, dst); };
+    }
+    // The background goes first, so that sharpening does not affect the mask or waste detail on it.
+    return [remover, sharpener, cutout = std::vector<uint8_t>()](const uint8_t* src, int w, int h, uint8_t* dst) mutable {
+        cutout.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+        remover->apply(src, w, h, cutout.data());
+        sharpener->apply(cutout.data(), w, h, dst);
+    };
+}
 
 } // namespace
 
@@ -917,19 +925,7 @@ int run_live_session(const ofe::AppConfig& cfg,
         std::cout << "Background    : replaced, using " << remover->backend_label() << "\n";
     }
     if (remover || sharpener) {
-        // The background goes first, so that sharpening does not affect the mask or waste detail on it.
-        video_worker.set_filter([remover, &sharpener, cutout = std::vector<uint8_t>()](const uint8_t* src, int w, int h, uint8_t* dst) mutable {
-            if (!sharpener) {
-                remover->apply(src, w, h, dst);
-                return;
-            }
-            if (remover) {
-                cutout.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
-                remover->apply(src, w, h, cutout.data());
-                src = cutout.data();
-            }
-            sharpener->apply(src, w, h, dst);
-        });
+        video_worker.set_filter(make_video_filter(remover, sharpener.get()));
     }
     if (cfg.video_output_enabled()) {
         bool worker_started = false;

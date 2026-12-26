@@ -9,6 +9,17 @@
 
 namespace ofe {
 
+namespace {
+
+void set_emotion(EmotionState& state, int index, float confidence) {
+    state.emotion_index = index;
+    state.emotion = kEmotionNames[index];
+    state.emoji = kEmotionEmojis[index];
+    state.confidence = confidence;
+}
+
+} // namespace
+
 EmotionTrigger::EmotionTrigger(const TriggerConfig& cfg) : cfg_(cfg) {
     cfg_.threshold = clamp_finite(cfg_.threshold, 0.01f, 0.99f, 0.65f);
     cfg_.hysteresis = clamp_finite(cfg_.hysteresis, 0.0f, cfg_.threshold * 0.9f, 0.10f);
@@ -58,15 +69,9 @@ EmotionState EmotionTrigger::update(const EmotionPrediction& pred, const Normali
     auto sync_hidden_state = [&]() {
         state_.visible = false;
         if (best_enabled >= 0 && best_prob > 0.0f) {
-            state_.emotion_index = best_enabled;
-            state_.emotion = kEmotionNames[best_enabled];
-            state_.emoji = kEmotionEmojis[best_enabled];
-            state_.confidence = best_prob;
+            set_emotion(state_, best_enabled, best_prob);
         } else {
-            state_.emotion_index = 5;
-            state_.emotion = kEmotionNames[5];
-            state_.emoji = kEmotionEmojis[5];
-            state_.confidence = 0.0f;
+            set_emotion(state_, kNeutralEmotionIndex, 0.0f);
         }
     };
 
@@ -75,10 +80,7 @@ EmotionState EmotionTrigger::update(const EmotionPrediction& pred, const Normali
                              ? std::max(hold_until_ms_, saturating_add_i64(now_ms, cfg_.hold_ms))
                              : saturating_add_i64(now_ms, cfg_.hold_ms);
         state_.visible = true;
-        state_.emotion_index = best_enabled;
-        state_.emotion = kEmotionNames[best_enabled];
-        state_.emoji = kEmotionEmojis[best_enabled];
-        state_.confidence = best_prob;
+        set_emotion(state_, best_enabled, best_prob);
     } else if (state_.visible) {
         const bool cur_valid = (state_.emotion_index >= 0 && state_.emotion_index < kNumEmotions);
         const float cur_prob = cur_valid ? ema_probs_[state_.emotion_index] : 0.0f;
@@ -114,10 +116,7 @@ EmotionState EmotionTrigger::update_no_face(int64_t now_ms) {
     has_ema_ = false;
     if (!state_.visible || now_ms >= hold_until_ms_) {
         state_.visible = false;
-        state_.emotion_index = 5;
-        state_.emotion = kEmotionNames[5];
-        state_.emoji = kEmotionEmojis[5];
-        state_.confidence = 0.0f;
+        set_emotion(state_, kNeutralEmotionIndex, 0.0f);
         state_.valence = 0.0f;
         state_.arousal = 0.0f;
         ema_valence_ = 0.0f;
@@ -138,10 +137,7 @@ void EmotionTrigger::clear_active() {
     ema_valence_ = 0.0f;
     ema_arousal_ = 0.0f;
     state_.visible = false;
-    state_.emotion_index = 5;
-    state_.emotion = kEmotionNames[5];
-    state_.emoji = kEmotionEmojis[5];
-    state_.confidence = 0.0f;
+    set_emotion(state_, kNeutralEmotionIndex, 0.0f);
     state_.valence = 0.0f;
     state_.arousal = 0.0f;
     state_.face_box.valid = false;
@@ -198,7 +194,7 @@ EmotionPrediction NeutralCalibrator::apply(const EmotionPrediction& pred) const 
     for (int i = 0; i < kNumEmotions; ++i) {
         if (!std::isfinite(pred.logits[i])) {
             EmotionPrediction safe = pred;
-            int best = 5; // default to Neutral if all probs sanitize to 0.0f
+            int best = kNeutralEmotionIndex; // stays if all probs sanitize to 0.0f
             float best_p = 0.0f;
             for (int j = 0; j < kNumEmotions; ++j) {
                 safe.logits[j] = sanitize_finite(safe.logits[j], 0.0f);
@@ -224,7 +220,7 @@ EmotionPrediction NeutralCalibrator::apply(const EmotionPrediction& pred) const 
     std::array<double, kNumEmotions> adj_d{};
     for (int i = 0; i < kNumEmotions; ++i) {
         double adj = static_cast<double>(pred.logits[i]) - static_cast<double>(baseline_[i]);
-        if (i == 5) {
+        if (i == kNeutralEmotionIndex) {
             adj += static_cast<double>(neutral_bias_);
         }
         adj_d[i] = adj;

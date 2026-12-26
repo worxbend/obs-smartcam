@@ -622,7 +622,7 @@ void print_cli_help(const char* argv0) {
               << "  -p, --port <port>             HTTP/SSE/MJPEG port (default: 8787)\n"
               << "      --models-dir <dir>        Directory with .ncnn.param/.bin files (auto-detected)\n"
               << "      --cpu                     Force CPU inference (disable Vulkan GPU)\n"
-              << "      --threads <n>             CPU thread count (default: 8)\n"
+              << "      --threads <n>             CPU thread count (default: 8, or fewer on smaller CPUs)\n"
               << "      --max-frames <n>          Stop after N frames (0 = unlimited)\n"
               << "      --replay <file.mjpeg>     Developer option: play this MJPEG file in a loop at --fps instead of a\n"
               << "                                camera, for repeatable tests; its picture size is used as is\n"
@@ -673,7 +673,7 @@ bool parse_cli_args(int argc, char** argv, AppConfig& cfg, std::string& err) {
         return false;
     }
     if (deferred.include_neutral) {
-        cfg.trigger.enabled[5] = true;
+        cfg.trigger.enabled[ofe::kNeutralEmotionIndex] = true;
     }
     if (deferred.has_frame_aspect &&
         !parse_aspect_ratio(deferred.frame_aspect, cfg.framing.target_aspect, err)) {

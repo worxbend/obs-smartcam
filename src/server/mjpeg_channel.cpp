@@ -5,6 +5,8 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <new>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -16,6 +18,8 @@ namespace ofe {
 namespace {
 
 constexpr size_t kMaxMjpegClients = 12;
+// A viewer on a slow link otherwise lags by all the frames the kernel queues for it (up to 4 MB).
+constexpr int kMaxUnsentBytes = 128 * 1024;
 
 } // namespace
 
@@ -219,6 +223,8 @@ void MjpegChannel::client_loop(Client* client) {
             cli->done.store(true, std::memory_order_release);
         }
     } guard{this, client};
+
+    ::setsockopt(client->fd.get(), IPPROTO_TCP, TCP_NOTSENT_LOWAT, &kMaxUnsentBytes, sizeof(kMaxUnsentBytes));
 
     // A browser that hangs for a few seconds must find its stream still open: the page gets no event
     // when it closes, so it would stay frozen. Closed peers and shutdown are still noticed at once.

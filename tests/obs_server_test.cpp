@@ -271,6 +271,14 @@ void test_http_framing_methods_security_and_snapshot() {
         CHECK(srv.take_calibrate_reset_request());
         CHECK(!srv.take_calibrate_reset_request());
 
+        // The last of two quick requests wins, in either order
+        http_request(port, "POST", "/api/calibrate/reset");
+        http_request(port, "POST", "/api/calibrate");
+        CHECK(srv.take_calibrate_request() && !srv.take_calibrate_reset_request());
+        http_request(port, "POST", "/api/calibrate");
+        http_request(port, "POST", "/api/calibrate/reset");
+        CHECK(!srv.take_calibrate_request() && srv.take_calibrate_reset_request());
+
         // Exact query param matching on POST /api/reactions/trigger
         const std::string bad_param = http_request(port, "POST", "/api/reactions/trigger?foo_name=hearts");
         CHECK(bad_param.find("400 Bad Request") != std::string::npos);
@@ -736,6 +744,47 @@ void test_mjpeg_live_cap_reaping_and_restart_stress() {
         ::close(fd);
         CHECK(srv.video_client_count() == 0);
     }
+}
+
+// A viewer that falls behind must skip to a recent frame, not play back megabytes of queued old ones.
+void test_slow_viewer_gets_recent_frames() {
+    ObsServer srv;
+    ServerConfig scfg;
+    const int port = start_test_server(srv, scfg, 20340);
+
+    ScopedFd viewer(connect_local(port));
+    CHECK(viewer.valid());
+    int small_rcv = 4096;
+    ::setsockopt(viewer.get(), SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
+    const std::string req = "GET /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    CHECK(::send(viewer.get(), req.data(), req.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(req.size()));
+    for (int i = 0; i < 100 && srv.video_client_count() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(srv.video_client_count() == 1);
+
+    constexpr size_t kFrameBytes = 64 * 1024;
+    for (int i = 0; i < 100; ++i) {
+        srv.publish_video(std::vector<uint8_t>(kFrameBytes, 'o'));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    srv.publish_video(std::vector<uint8_t>(kFrameBytes, 'N'));
+
+    size_t queued_before_newest = 0;
+    std::vector<char> buf(16 * 1024);
+    while (true) {
+        const ssize_t n = ::recv(viewer.get(), buf.data(), buf.size(), 0);
+        CHECK(n > 0);
+        const std::string_view got(buf.data(), static_cast<size_t>(n));
+        const size_t newest = got.find("NNNN");
+        if (newest != std::string_view::npos) {
+            queued_before_newest += newest;
+            break;
+        }
+        queued_before_newest += got.size();
+    }
+    CHECK(queued_before_newest < 1024 * 1024);
+    srv.stop();
 }
 
 void test_out_svg_live_integration() {
@@ -2558,6 +2607,7 @@ int main() {
     test_http_framing_methods_security_and_snapshot();
     test_sse_live_broadcast_eviction_and_stalls();
     test_mjpeg_live_cap_reaping_and_restart_stress();
+    test_slow_viewer_gets_recent_frames();
     test_out_svg_live_integration();
     test_host_csrf_graceful_teardown_and_resync();
     test_wildcard_lan_and_disabled_feature_conflicts();

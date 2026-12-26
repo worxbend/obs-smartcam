@@ -98,8 +98,9 @@ public:
     const ReactionConfig& config() const { return cfg_; }
 
 private:
-    std::array<HandPose, 2> update_live_hand_feedback(
-        const std::vector<HandLandmarks>& hands, int frame_w, int frame_h, int64_t now_ms);
+    std::array<HandPose, 2> update_live_hand_feedback(const std::vector<HandLandmarks>& hands, int64_t now_ms);
+    void update_anchor(const std::vector<HandLandmarks>& hands, const std::array<HandPose, 2>& poses,
+                       ReactionKind candidate, int frame_w, int frame_h);
     void handle_no_candidate(int64_t now_ms);
     void fire_pending_reaction(int64_t now_ms);
     ReactionConfig cfg_;
