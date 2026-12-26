@@ -202,15 +202,17 @@ int main() {
     }
 
     // Infinite model output is a failure, not a mask: on a pure green picture this tiny model answers
-    // "certainly a person" everywhere, which would show the room. The grey load probe stays finite.
+    // "certainly a person" everywhere, which would show the room. The grey load probe stays finite, also
+    // where ncnn stores 16-bit floats (arm64), which end at 65504.
     {
         const auto stem = std::filesystem::temp_directory_path() / ("smartcam_inf_model_" + std::to_string(::getpid()));
         const std::string param = stem.string() + ".param", bin = stem.string() + ".bin";
-        std::ofstream(param) << "7767517\n4 4\n"
+        std::ofstream(param) << "7767517\n5 5\n"
                                 "Input input 0 1 in0\n"
                                 "Crop two_channels 1 1 in0 a 2=0 3=192 4=192 5=2\n"
-                                "BinaryOp scale1 1 1 a b 0=2 1=1 2=3e38\n"
-                                "BinaryOp scale2 1 1 b out0 0=2 1=1 2=200\n";
+                                "BinaryOp scale1 1 1 a b 0=2 1=1 2=100\n"
+                                "UnaryOp exp 1 1 b c 0=7\n"
+                                "BinaryOp scale2 1 1 c out0 0=2 1=1 2=200\n";
         std::ofstream(bin, std::ios::binary) << std::string(4, '\0');
         BackgroundRemover broken{BackgroundStyle{}};
         std::string err;
