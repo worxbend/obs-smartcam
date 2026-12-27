@@ -121,6 +121,52 @@ jobs:
           path: crashes/
           if-no-files-found: ignore
 
+  # Reports only: it has no threshold, and nothing waits for it. Cameras and GPUs cannot be covered here.
+  coverage:
+    name: Report test coverage
+    if: github.event_name != 'pull_request' && github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies & gcovr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config libturbojpeg0-dev ccache gcovr
+
+      - name: Cache ccache (coverage)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-v1-coverage-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'src/**', 'tests/**') }}
+          restore-keys: |
+            ccache-v1-coverage-
+
+      # CMake fetches ncnn and checks its SHA-256.
+      - name: Build & run the tests
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S . -B build-coverage -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSMARTCAM_COVERAGE=ON
+          cmake --build build-coverage -j"$(nproc)"
+          ctest --test-dir build-coverage --output-on-failure --no-tests=error
+
+      - name: Write the summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Lines of src/ that the tests run'
+            echo '```'
+            gcovr --root . --filter src/ build-coverage
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   build:
     name: Build & Verify (linux-${{ matrix.arch }})
     needs: checks

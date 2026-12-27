@@ -391,6 +391,11 @@ git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy -p build --quiet
 cmake -S . -B build-fuzz -G Ninja -DSMARTCAM_FUZZERS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-fuzz && mkdir -p build-fuzz/new
 build-fuzz/tests/fuzz/http_protocol_fuzz -max_total_time=60 build-fuzz/new tests/fuzz/corpus/http
+
+# See which lines the tests run; needs gcovr
+cmake -S . -B build-coverage -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSMARTCAM_COVERAGE=ON
+cmake --build build-coverage && ctest --test-dir build-coverage
+gcovr --root . --filter src/ build-coverage
 ```
 
 ### Measure performance

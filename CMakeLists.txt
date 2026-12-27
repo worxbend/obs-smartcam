@@ -14,11 +14,15 @@ option(SMARTCAM_STATIC_TURBOJPEG "Statically link libturbojpeg.a when available 
 option(SMARTCAM_REQUIRE_STATIC_TURBOJPEG "Fail configure if SMARTCAM_STATIC_TURBOJPEG=ON and libturbojpeg.a is not found" OFF)
 option(SMARTCAM_SANITIZERS "Enable ASan+UBSan on obs-smartcam libraries, executable, and test targets" OFF)
 option(SMARTCAM_TSAN "Enable ThreadSanitizer on obs-smartcam libraries, executable, and test targets" OFF)
+option(SMARTCAM_COVERAGE "Count which lines of obs-smartcam the tests run (gcov)" OFF)
 option(SMARTCAM_FUZZERS "Build only the libFuzzer targets in tests/fuzz (needs Clang)" OFF)
 option(SMARTCAM_REQUIRE_NODE "Fail configure if Node.js, which runs the web page tests, is not found" OFF)
 
 if(SMARTCAM_SANITIZERS AND SMARTCAM_TSAN)
     message(FATAL_ERROR "SMARTCAM_SANITIZERS and SMARTCAM_TSAN are mutually exclusive; enable only one at a time")
+endif()
+if(SMARTCAM_COVERAGE AND (SMARTCAM_SANITIZERS OR SMARTCAM_TSAN))
+    message(FATAL_ERROR "SMARTCAM_COVERAGE cannot be combined with SMARTCAM_SANITIZERS or SMARTCAM_TSAN")
 endif()
 
 if(SMARTCAM_REQUIRE_STATIC_TURBOJPEG AND NOT SMARTCAM_STATIC_TURBOJPEG)
@@ -120,6 +124,12 @@ else()
         ${_ncnn_fetch_args}
     )
     FetchContent_MakeAvailable(ncnn)
+endif()
+
+# Applies to every target from here on, so not to ncnn. Little optimisation keeps the lines apart.
+if(SMARTCAM_COVERAGE)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-O1;--coverage;-fprofile-update=atomic>")
+    add_link_options(--coverage)
 endif()
 
 include(cmake/embed_models.cmake)
@@ -272,7 +282,7 @@ endif()
 target_compile_definitions(obs-smartcam PRIVATE SMARTCAM_VERSION="${SMARTCAM_VERSION}")
 target_compile_options(obs-smartcam PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
 
-if(NOT SMARTCAM_SANITIZERS AND NOT SMARTCAM_TSAN)
+if(NOT SMARTCAM_SANITIZERS AND NOT SMARTCAM_TSAN AND NOT SMARTCAM_COVERAGE)
     foreach(_hardened IN ITEMS obs_smartcam_core obs_smartcam_capture obs_smartcam_vision obs_smartcam_app obs-smartcam)
         target_compile_options(${_hardened} PRIVATE ${SMARTCAM_HARDENING_FLAGS})
     endforeach()
