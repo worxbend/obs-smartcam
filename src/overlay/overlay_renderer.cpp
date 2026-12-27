@@ -101,7 +101,7 @@ void OverlayRenderer::draw(uint8_t* rgb, int width, int height, int64_t now_ms) 
 void OverlayRenderer::draw_emoji(uint8_t* rgb, int width, int height, const Emoji& e, int64_t now_ms) const {
     const int64_t age = std::max<int64_t>(0, now_ms - e.changed_ms);
     const double shrink = e.shown ? 1.0 : std::max(0.0, 1.0 - static_cast<double>(age) / static_cast<double>(kEmojiFadeMs));
-    const double size = 0.25 * std::min(width, height);
+    const double size = 0.125 * std::min(width, height);
     // Keep the whole face inside the frame, even when it is near an edge.
     const auto fit = [&](float at, int length) {
         const double room = std::min(length / 2.0, size * (0.5 + kFaceMargin / 200.0));

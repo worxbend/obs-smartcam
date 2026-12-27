@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 #include <string>
 
@@ -173,6 +174,11 @@ void test_emotion(const std::string& dir) {
         CHECK(!std::equal(rgb.begin() + static_cast<long>(center), rgb.begin() + static_cast<long>(center) + 3,
                           frame(1, 1).begin()));
         CHECK(rgb[(size_t{350} * 640 + 20) * 3] == 90);
+        // Small enough not to cover the face: an eighth of the height, plus tears and other extras around it.
+        for (size_t p = 0; p < rgb.size(); ++p) {
+            const long x = static_cast<long>(p / 3 % 640), y = static_cast<long>(p / 3 / 640);
+            if (std::abs(x - 326) > 45 || std::abs(y - 144) > 45) CHECK(rgb[p] == 90);
+        }
         constexpr int kFrames = 20;
         auto large = frame(1280, 720);
         const auto t0 = std::chrono::steady_clock::now();
