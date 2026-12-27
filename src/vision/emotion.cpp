@@ -107,25 +107,6 @@ bool EmotionClassifier::load_from_memory(EmotionModelKind kind, const EmbeddedMo
     }, use_vulkan, cpu_threads, err);
 }
 
-bool EmotionClassifier::load_from_memory(EmotionModelKind kind, const char* param_mem,
-                                         const unsigned char* bin_mem, size_t bin_size,
-                                         bool use_vulkan, int cpu_threads, std::string& err) {
-    size_t param_len = 0;
-    if (!validate_ncnn_memory_buffers(param_mem, bin_mem, bin_size, param_len, "emotion", err)) {
-        unload();
-        return false;
-    }
-
-    const EmbeddedModelData model{
-        nullptr,
-        reinterpret_cast<const unsigned char*>(param_mem),
-        param_len,
-        bin_mem,
-        bin_size,
-    };
-    return load_from_memory(kind, model, use_vulkan, cpu_threads, err);
-}
-
 EmotionPrediction EmotionClassifier::predict_roi_rgb(const uint8_t* rgb, int frame_w, int frame_h,
                                                      int x1, int y1, int x2, int y2) const {
     EmotionPrediction pred;

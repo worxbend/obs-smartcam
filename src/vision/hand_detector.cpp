@@ -613,34 +613,6 @@ bool HandDetector::load_from_memory(const EmbeddedModelData& palm_model,
     }, use_vulkan, cpu_threads, err);
 }
 
-bool HandDetector::load_from_memory(const char* palm_param_mem, const unsigned char* palm_bin_mem, size_t palm_bin_size,
-                                    const char* hand_param_mem, const unsigned char* hand_bin_mem, size_t hand_bin_size,
-                                    bool use_vulkan, int cpu_threads, std::string& err) {
-    size_t palm_param_len = 0;
-    size_t hand_param_len = 0;
-    if (!validate_ncnn_memory_buffers(palm_param_mem, palm_bin_mem, palm_bin_size, palm_param_len, "palm", err) ||
-        !validate_ncnn_memory_buffers(hand_param_mem, hand_bin_mem, hand_bin_size, hand_param_len, "hand landmark", err)) {
-        unload();
-        return false;
-    }
-
-    const EmbeddedModelData palm_model{
-        nullptr,
-        reinterpret_cast<const unsigned char*>(palm_param_mem),
-        palm_param_len,
-        palm_bin_mem,
-        palm_bin_size,
-    };
-    const EmbeddedModelData hand_model{
-        nullptr,
-        reinterpret_cast<const unsigned char*>(hand_param_mem),
-        hand_param_len,
-        hand_bin_mem,
-        hand_bin_size,
-    };
-    return load_from_memory(palm_model, hand_model, use_vulkan, cpu_threads, err);
-}
-
 std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int width, int height,
                                                     float palm_thres, int max_hands) const {
     std::vector<HandLandmarks> results;

@@ -1,7 +1,6 @@
 #include "vision/ncnn_loader.hpp"
 
 #include <algorithm>
-#include <cstring>
 #include <vector>
 
 #include "datareader.h"
@@ -82,29 +81,6 @@ bool validate_ncnn_embedded_model(const EmbeddedModelData& model,
         err = std::string("Embedded ") + label + " param buffer is empty or exceeds size limit";
         return false;
     }
-    return true;
-}
-
-bool validate_ncnn_memory_buffers(const char* param_mem,
-                                  const unsigned char* bin_mem,
-                                  size_t bin_size,
-                                  size_t& out_param_len,
-                                  const char* label,
-                                  std::string& err) {
-    if (!param_mem || !bin_mem || bin_size == 0) {
-        err = std::string("Invalid embedded ") + label + " memory buffer";
-        return false;
-    }
-    if ((reinterpret_cast<uintptr_t>(bin_mem) % 4) != 0) {
-        err = std::string("Embedded ") + label + " weight buffer must be 4-byte aligned";
-        return false;
-    }
-    const size_t param_len = ::strnlen(param_mem, kMaxNcnnParamMemBytes);
-    if (param_len == 0 || param_len >= kMaxNcnnParamMemBytes) {
-        err = std::string("Embedded ") + label + " param buffer is empty or exceeds size limit";
-        return false;
-    }
-    out_param_len = param_len;
     return true;
 }
 

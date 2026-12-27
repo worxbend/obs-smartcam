@@ -1,3 +1,4 @@
+#include "model_faults.hpp"
 #include "test_macros.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "features/background.hpp"
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -44,6 +46,11 @@ bool read_file_text(const std::filesystem::path& path, std::string& out) {
     if (!ifs.is_open()) return false;
     out.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     return !out.empty();
+}
+
+// A model in memory; `param` may be null.
+ofe::EmbeddedModelData in_memory(const char* param, const unsigned char* bin, size_t bin_size) {
+    return {"test", reinterpret_cast<const unsigned char*>(param), param ? std::strlen(param) : 0, bin, bin_size};
 }
 
 bool is_valid_prediction(const ofe::EmotionPrediction& p) {
@@ -184,12 +191,12 @@ int main() {
         const auto face_shown = [&] { return std::equal(&dst[face], &dst[face] + 3, &photo.data[face]); };
         const std::string backend = remover.backend_label();
         const bool on_gpu = backend.find("Vulkan") != std::string::npos;
-        remover.fail_next_runs(1);
+        ModelFaults::fail_next_runs(remover, 1);
         remover.apply(photo.data.data(), photo.width, photo.height, dst.data());
         CHECK(wall_hidden() && !face_shown());
         remover.apply(photo.data.data(), photo.width, photo.height, dst.data());
         CHECK(wall_hidden() && face_shown() && remover.backend_label() == backend);
-        remover.fail_next_runs(BackgroundRemover::kMaxFailures);
+        ModelFaults::fail_next_runs(remover, BackgroundRemover::kMaxFailures);
         for (int i = 1; i < BackgroundRemover::kMaxFailures; ++i) {
             remover.apply(photo.data.data(), photo.width, photo.height, dst.data());
             CHECK(wall_hidden() && !face_shown() && remover.backend_label() == backend);
@@ -441,22 +448,20 @@ int main() {
         CHECK(padded.w == 8 && padded.h == 6 && padded.c == 3);
         CHECK(padded.channel(0)[0] == 7.0f);
 
-        // NUL-terminated param text and 4-byte aligned weights
+        // Param text and 4-byte aligned weights
         alignas(16) unsigned char aligned_bin[32] = {};
         const char* param_ok = "7767517\n0 0\n";
-        size_t param_len = 0;
         std::string merr;
-        CHECK(!validate_ncnn_memory_buffers(nullptr, aligned_bin, sizeof(aligned_bin), param_len, "test", merr));
-        CHECK(!validate_ncnn_memory_buffers(param_ok, nullptr, sizeof(aligned_bin), param_len, "test", merr));
-        CHECK(!validate_ncnn_memory_buffers(param_ok, aligned_bin, 0, param_len, "test", merr));
-        CHECK(!validate_ncnn_memory_buffers("", aligned_bin, sizeof(aligned_bin), param_len, "test", merr));
+        CHECK(!validate_ncnn_embedded_model(in_memory(nullptr, aligned_bin, sizeof(aligned_bin)), "test", merr));
+        CHECK(!validate_ncnn_embedded_model(in_memory(param_ok, nullptr, sizeof(aligned_bin)), "test", merr));
+        CHECK(!validate_ncnn_embedded_model(in_memory(param_ok, aligned_bin, 0), "test", merr));
+        CHECK(!validate_ncnn_embedded_model(in_memory("", aligned_bin, sizeof(aligned_bin)), "test", merr));
         for (size_t off : {1u, 2u, 3u}) {
-            CHECK(!validate_ncnn_memory_buffers(param_ok, aligned_bin + off, sizeof(aligned_bin) - off, param_len, "test", merr));
+            CHECK(!validate_ncnn_embedded_model(in_memory(param_ok, aligned_bin + off, sizeof(aligned_bin) - off), "test", merr));
         }
-        CHECK(validate_ncnn_memory_buffers(param_ok, aligned_bin, sizeof(aligned_bin), param_len, "test", merr));
-        CHECK(param_len == 12);
+        CHECK(validate_ncnn_embedded_model(in_memory(param_ok, aligned_bin, sizeof(aligned_bin)), "test", merr));
 
-        // Bounded EmbeddedModelData validation without NUL terminator (no strnlen)
+        // Bounded EmbeddedModelData validation without NUL terminator
         const std::vector<unsigned char> non_nul_param = {'7', '7', '6', '7', '5', '1', '7', '\n', '0', ' ', '0', '\n'};
         std::string verr;
         EmbeddedModelData em{"test", non_nul_param.data(), non_nul_param.size(), aligned_bin, sizeof(aligned_bin)};
@@ -523,45 +528,46 @@ int main() {
         std::string err;
 
         FaceDetector fd;
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, nullptr, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, minimal_param, nullptr, sizeof(bin_buf), false, 2, err));
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, minimal_param, bin_buf, 0, false, 2, err));
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, "", bin_buf, sizeof(bin_buf), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(nullptr, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(minimal_param, nullptr, sizeof(bin_buf)), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(minimal_param, bin_buf, 0), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory("", bin_buf, sizeof(bin_buf)), false, 2, err));
         for (size_t off : {1u, 2u, 3u}) {
-            CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, minimal_param,
-                                       bin_buf + off, sizeof(bin_buf) - off, false, 2, err));
+            CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(minimal_param, bin_buf + off, sizeof(bin_buf) - off), false, 2, err));
         }
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, bogus_param, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, truncated_param, bin_buf, 8, false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(bogus_param, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(truncated_param, bin_buf, 8), false, 2, err));
         CHECK(!fd.is_loaded() && fd.backend_label().empty());
 
         HandDetector hd;
-        CHECK(!hd.load_from_memory(nullptr, bin_buf, sizeof(bin_buf), minimal_param, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!hd.load_from_memory(minimal_param, bin_buf, sizeof(bin_buf), nullptr, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!hd.load_from_memory(minimal_param, bin_buf + 1, sizeof(bin_buf) - 1,
-                                   minimal_param, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!hd.load_from_memory(minimal_param, bin_buf, sizeof(bin_buf),
-                                   minimal_param, bin_buf + 2, sizeof(bin_buf) - 2, false, 2, err));
-        CHECK(!hd.load_from_memory(bogus_param, bin_buf, sizeof(bin_buf),
-                                   bogus_param, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!hd.load_from_memory(truncated_param, bin_buf, 8,
-                                   truncated_param, bin_buf, 8, false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(nullptr, bin_buf, sizeof(bin_buf)),
+                                   in_memory(minimal_param, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(minimal_param, bin_buf, sizeof(bin_buf)),
+                                   in_memory(nullptr, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(minimal_param, bin_buf + 1, sizeof(bin_buf) - 1),
+                                   in_memory(minimal_param, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(minimal_param, bin_buf, sizeof(bin_buf)),
+                                   in_memory(minimal_param, bin_buf + 2, sizeof(bin_buf) - 2), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(bogus_param, bin_buf, sizeof(bin_buf)),
+                                   in_memory(bogus_param, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(truncated_param, bin_buf, 8),
+                                   in_memory(truncated_param, bin_buf, 8), false, 2, err));
         CHECK(!hd.is_loaded() && hd.backend_label().empty());
 
         EmotionClassifier ec;
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, nullptr, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, minimal_param, nullptr, sizeof(bin_buf), false, 2, err));
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, minimal_param, bin_buf, 0, false, 2, err));
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, minimal_param, bin_buf + 3, sizeof(bin_buf) - 3, false, 2, err));
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, bogus_param, bin_buf, sizeof(bin_buf), false, 2, err));
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, truncated_param, bin_buf, 8, false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(nullptr, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(minimal_param, nullptr, sizeof(bin_buf)), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(minimal_param, bin_buf, 0), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(minimal_param, bin_buf + 3, sizeof(bin_buf) - 3), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(bogus_param, bin_buf, sizeof(bin_buf)), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(truncated_param, bin_buf, 8), false, 2, err));
         // Empty graph ("7767517\n0 0\n") fails probe_inference cleanly and clears model_name_
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, minimal_param, bin_buf, sizeof(bin_buf), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(minimal_param, bin_buf, sizeof(bin_buf)), false, 2, err));
         CHECK(!fd.is_loaded() && fd.backend_label().empty() && fd.model_name().empty());
-        CHECK(!hd.load_from_memory(minimal_param, bin_buf, sizeof(bin_buf),
-                                   minimal_param, bin_buf, sizeof(bin_buf), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(minimal_param, bin_buf, sizeof(bin_buf)),
+                                   in_memory(minimal_param, bin_buf, sizeof(bin_buf)), false, 2, err));
         CHECK(!hd.is_loaded() && hd.backend_label().empty());
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, minimal_param, bin_buf, sizeof(bin_buf), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(minimal_param, bin_buf, sizeof(bin_buf)), false, 2, err));
         CHECK(!ec.is_loaded() && ec.backend_label().empty() && ec.model_name().empty());
     }
 
@@ -579,13 +585,11 @@ int main() {
         FaceDetector fd;
         // Truncated bin buffer (16 bytes) must fail cleanly without OOB reads
         alignas(16) unsigned char trunc_bin[16] = {};
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, param_txt.c_str(),
-                                   trunc_bin, sizeof(trunc_bin), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(param_txt.c_str(), trunc_bin, sizeof(trunc_bin)), false, 2, err));
         CHECK(!fd.is_loaded());
 
         // Real in-memory load with negative cpu_threads -> clamped to 1T on CPU
-        CHECK(fd.load_from_memory(FaceModelKind::RetinaFace320, param_txt.c_str(),
-                                  bin_bytes.data(), bin_bytes.size(), false, -8, err));
+        CHECK(fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(param_txt.c_str(), bin_bytes.data(), bin_bytes.size()), false, -8, err));
         CHECK(fd.is_loaded());
         CHECK(fd.backend_label().find("ncnn CPU 1T") != std::string::npos);
 
@@ -636,14 +640,12 @@ int main() {
         (void)fd.detect_rgb(rgb64.data(), 64, 64);
 
         // Huge cpu_threads -> clamped to 64T on CPU
-        CHECK(fd.load_from_memory(FaceModelKind::RetinaFace320, param_txt.c_str(),
-                                  bin_bytes.data(), bin_bytes.size(), false, 4096, err));
+        CHECK(fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(param_txt.c_str(), bin_bytes.data(), bin_bytes.size()), false, 4096, err));
         CHECK(fd.is_loaded());
         CHECK(fd.backend_label().find("ncnn CPU 64T") != std::string::npos);
 
         // Failed reload must clear model_name_ as well
-        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, param_txt.c_str(),
-                                   trunc_bin, sizeof(trunc_bin), false, 2, err));
+        CHECK(!fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(param_txt.c_str(), trunc_bin, sizeof(trunc_bin)), false, 2, err));
         CHECK(!fd.is_loaded() && fd.backend_label().empty() && fd.model_name().empty());
     }
 
@@ -716,13 +718,11 @@ int main() {
 
         EmotionClassifier ec;
         alignas(16) unsigned char trunc_bin[16] = {};
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, param_txt.c_str(),
-                                   trunc_bin, sizeof(trunc_bin), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(param_txt.c_str(), trunc_bin, sizeof(trunc_bin)), false, 2, err));
         CHECK(!ec.is_loaded());
 
         // Real in-memory load with negative thread count clamped to 1T
-        CHECK(ec.load_from_memory(EmotionModelKind::MbfVaMtl, param_txt.c_str(),
-                                  bin_bytes.data(), bin_bytes.size(), false, -1, err));
+        CHECK(ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(param_txt.c_str(), bin_bytes.data(), bin_bytes.size()), false, -1, err));
         CHECK(ec.is_loaded());
         CHECK(ec.backend_label().find("ncnn CPU 1T") != std::string::npos);
 
@@ -759,8 +759,7 @@ int main() {
         CHECK(ec.load_from_memory(EmotionModelKind::MbfVaMtl, bounded_emo, false, 2, err));
         CHECK(ec.is_loaded() && ec.model_name() == "mbf_va_mtl");
         CHECK(is_valid_prediction(ec.predict_roi_rgb(rgb64.data(), 64, 64, 8, 8, 56, 56)));
-        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, param_txt.c_str(),
-                                   trunc_bin, sizeof(trunc_bin), false, 2, err));
+        CHECK(!ec.load_from_memory(EmotionModelKind::MbfVaMtl, in_memory(param_txt.c_str(), trunc_bin, sizeof(trunc_bin)), false, 2, err));
         CHECK(!ec.is_loaded() && ec.backend_label().empty() && ec.model_name().empty());
     }
 
@@ -775,17 +774,16 @@ int main() {
 
         HandDetector hd;
         alignas(16) unsigned char trunc_bin[16] = {};
-        CHECK(!hd.load_from_memory(palm_param.c_str(), trunc_bin, sizeof(trunc_bin),
-                                   hand_param.c_str(), hand_bin.data(), hand_bin.size(), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(palm_param.c_str(), trunc_bin, sizeof(trunc_bin)),
+                                   in_memory(hand_param.c_str(), hand_bin.data(), hand_bin.size()), false, 2, err));
         CHECK(!hd.is_loaded());
-        CHECK(!hd.load_from_memory(palm_param.c_str(), palm_bin.data(), palm_bin.size(),
-                                   hand_param.c_str(), trunc_bin, sizeof(trunc_bin), false, 2, err));
+        CHECK(!hd.load_from_memory(in_memory(palm_param.c_str(), palm_bin.data(), palm_bin.size()),
+                                   in_memory(hand_param.c_str(), trunc_bin, sizeof(trunc_bin)), false, 2, err));
         CHECK(!hd.is_loaded());
 
         // Real in-memory load with huge cpu_threads clamped to 64T (CPU)
-        CHECK(hd.load_from_memory(palm_param.c_str(), palm_bin.data(), palm_bin.size(),
-                                  hand_param.c_str(), hand_bin.data(), hand_bin.size(),
-                                  false, 999, err));
+        CHECK(hd.load_from_memory(in_memory(palm_param.c_str(), palm_bin.data(), palm_bin.size()),
+                                  in_memory(hand_param.c_str(), hand_bin.data(), hand_bin.size()), false, 999, err));
         CHECK(hd.is_loaded());
         CHECK(hd.backend_label().find("ncnn CPU 64T") != std::string::npos);
 
@@ -886,9 +884,8 @@ int main() {
 
         // Also exercise optional Vulkan path in non-ASan Release builds
         if (kAllowVulkan) {
-            CHECK(hd.load_from_memory(palm_param.c_str(), palm_bin.data(), palm_bin.size(),
-                                      hand_param.c_str(), hand_bin.data(), hand_bin.size(),
-                                      true, 2, err));
+            CHECK(hd.load_from_memory(in_memory(palm_param.c_str(), palm_bin.data(), palm_bin.size()),
+                                      in_memory(hand_param.c_str(), hand_bin.data(), hand_bin.size()), true, 2, err));
             CHECK(hd.is_loaded());
             (void)hd.detect_rgb(rgb64.data(), 64, 64);
 
@@ -999,10 +996,10 @@ int main() {
         const auto check_failover = [&](auto& model, const auto& works) {
             const auto on_gpu = [&] { return model.backend_label().find("Vulkan") != std::string::npos; };
             CHECK(on_gpu() && works());
-            model.fail_next_runs(GpuFailover::kMaxFailures - 1);
+            ModelFaults::fail_next_runs(model, GpuFailover::kMaxFailures - 1);
             for (int i = 1; i < GpuFailover::kMaxFailures; ++i) CHECK(!works());
             CHECK(works() && on_gpu()); // a success in between starts the count again
-            model.fail_next_runs(GpuFailover::kMaxFailures);
+            ModelFaults::fail_next_runs(model, GpuFailover::kMaxFailures);
             for (int i = 1; i < GpuFailover::kMaxFailures; ++i) CHECK(!works() && on_gpu());
             CHECK(works() && !on_gpu());
             CHECK(works());
@@ -1014,7 +1011,7 @@ int main() {
                                          {FaceModelKind::RetinaFace320, "RetinaFace_mobile320"}}) {
             FaceDetector face;
             CHECK(read_file_text(file(name) + ".ncnn.param", param) && read_file_bytes(file(name) + ".ncnn.bin", bin));
-            CHECK(face.load_from_memory(kind, param.c_str(), bin.data(), bin.size(), true, 2, err));
+            CHECK(face.load_from_memory(kind, in_memory(param.c_str(), bin.data(), bin.size()), true, 2, err));
             param.assign(param.size(), '?'); // only the weights must outlive loading
             check_failover(face, [&] { return !face.detect_rgb(photo.data.data(), photo.width, photo.height).empty(); });
         }

@@ -378,25 +378,6 @@ bool FaceDetector::load_from_memory(FaceModelKind kind, const EmbeddedModelData&
     }, use_vulkan, cpu_threads, err);
 }
 
-bool FaceDetector::load_from_memory(FaceModelKind kind, const char* param_mem,
-                                    const unsigned char* bin_mem, size_t bin_size,
-                                    bool use_vulkan, int cpu_threads, std::string& err, int target_size) {
-    size_t param_len = 0;
-    if (!validate_ncnn_memory_buffers(param_mem, bin_mem, bin_size, param_len, "face detector", err)) {
-        unload();
-        return false;
-    }
-
-    const EmbeddedModelData model{
-        nullptr,
-        reinterpret_cast<const unsigned char*>(param_mem),
-        param_len,
-        bin_mem,
-        bin_size,
-    };
-    return load_from_memory(kind, model, use_vulkan, cpu_threads, err, target_size);
-}
-
 std::vector<FaceBox> FaceDetector::detect_rgb(const uint8_t* rgb, int width, int height,
                                               float conf_thres, float nms_thres) const {
     if (!loaded_ || !rgb || !is_valid_rgb24_dims(width, height) ||

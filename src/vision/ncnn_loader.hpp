@@ -52,20 +52,10 @@ void apply_ncnn_options(ncnn::Net& net, const NcnnBackendConfig& cfg);
 // Derive a human-readable backend label from the actually loaded ncnn::Net options.
 std::string format_ncnn_backend_label(const std::string& prefix, const ncnn::Net& net);
 
-// Validate a bounded EmbeddedModelData descriptor using explicit param_size (no strnlen):
+// Validate a bounded EmbeddedModelData descriptor:
 // - param_data must be non-null and 0 < param_size < kMaxNcnnParamMemBytes
 // - bin_data must be non-null, bin_size > 0, and 4-byte aligned (ncnn zero-copy weight reference)
 bool validate_ncnn_embedded_model(const EmbeddedModelData& model,
-                                  const char* label,
-                                  std::string& err);
-
-// Validate memory buffer preconditions before passing to ncnn::DataReaderFromMemory:
-// - param_mem must be non-null, non-empty, and NUL-terminated within kMaxNcnnParamMemBytes
-// - bin_mem must be non-null, non-empty, and 4-byte aligned (ncnn zero-copy weight reference)
-bool validate_ncnn_memory_buffers(const char* param_mem,
-                                  const unsigned char* bin_mem,
-                                  size_t bin_size,
-                                  size_t& out_param_len,
                                   const char* label,
                                   std::string& err);
 

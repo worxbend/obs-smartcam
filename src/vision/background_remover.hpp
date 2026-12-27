@@ -49,10 +49,12 @@ public:
 
     // Failed frames in a row before a model is given up or moved to the CPU.
     static constexpr int kMaxFailures = GpuFailover::kMaxFailures;
-    // For tests: the next `runs` model runs fail, like after a GPU error.
-    void fail_next_runs(int runs) { fail_runs_ = runs; }
 
 private:
+    // The next `runs` model runs fail, like after a GPU error. For tests, see tests/model_faults.hpp.
+    friend struct ModelFaults;
+    void fail_next_runs(int runs) { fail_runs_ = runs; }
+
     struct HumanSeg;
     struct Rvm;
     std::unique_ptr<HumanSeg> human_seg_;
