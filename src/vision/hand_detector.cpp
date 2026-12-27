@@ -1,4 +1,5 @@
 #include "vision/hand_detector.hpp"
+#include "features/limits.hpp"
 #include "vision/gpu_failover.hpp"
 #include "vision/ncnn_loader.hpp"
 
@@ -162,7 +163,7 @@ bool is_valid_warp_inputs(const RgbImageView& src, const OrientedQuad& quad,
            is_valid_rgb24_dims(src.width, src.height) &&
            src.width >= 2 && src.height >= 2 &&
            dst_w > 0 && dst_h > 0 &&
-           dst_w <= 8192 && dst_h <= 8192 &&
+           dst_w <= kMaxFrameDim && dst_h <= kMaxFrameDim &&
            std::isfinite(quad.p0x) && std::isfinite(quad.p0y) &&
            std::isfinite(quad.ux) && std::isfinite(quad.uy) &&
            std::isfinite(quad.vx) && std::isfinite(quad.vy);

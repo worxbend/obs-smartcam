@@ -4,6 +4,7 @@
 #include "capture/v4l2_camera.hpp"
 #include "capture/virtual_camera.hpp"
 #include "features/auto_framer.hpp"
+#include "features/limits.hpp"
 #include "server/obs_server.hpp"
 
 #include <algorithm>
@@ -38,7 +39,7 @@ public:
     AsyncVideoWorker(const AsyncVideoWorker&) = delete;
     AsyncVideoWorker& operator=(const AsyncVideoWorker&) = delete;
 
-    static constexpr int kMaxFrameDim = 8192;
+    static constexpr int kMaxFrameDim = ofe::kMaxFrameDim;
 
     // Filters a framed RGB24 image from src into dst (same size, not overlapping) on the worker thread.
     using FrameFilter = std::function<void(const uint8_t* src, int w, int h, uint8_t* dst)>;

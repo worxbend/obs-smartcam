@@ -1,6 +1,7 @@
 #include "features/auto_framer.hpp"
 
 #include "features/format_utils.hpp"
+#include "features/limits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -116,7 +117,7 @@ void compute_max_crop(int src_w, int src_h, float aspect, float& max_w, float& m
         return;
     }
     const float src_ar = sw / sh;
-    const float ar = std::clamp(aspect, 0.2f, 5.0f);
+    const float ar = std::clamp(aspect, kMinAspect, kMaxAspect);
     if (src_ar >= ar) {
         max_h = sh;
         max_w = std::min(sw, sh * ar);
@@ -219,7 +220,7 @@ AutoFramer::AutoFramer(const AutoFrameConfig& cfg) : cfg_(cfg) {
     if (!std::isfinite(cfg_.target_aspect) || cfg_.target_aspect <= 0.0f) {
         cfg_.target_aspect = 0.0f;
     } else {
-        cfg_.target_aspect = std::clamp(cfg_.target_aspect, 0.2f, 5.0f);
+        cfg_.target_aspect = std::clamp(cfg_.target_aspect, kMinAspect, kMaxAspect);
     }
     cfg_.face_fill = clamp_finite(cfg_.face_fill, 0.12f, 0.85f, 0.34f);
     cfg_.headroom = clamp_finite(cfg_.headroom, 0.18f, 0.65f, 0.42f);
@@ -740,6 +741,11 @@ std::string framing_state_to_json(const FramingState& st) {
     return os.str();
 }
 
+static std::string aspect_range_error(const std::string& spec) {
+    return "Aspect ratio out of supported range [" + format_fixed(kMinAspect, 1) + ", " +
+           format_fixed(kMaxAspect, 1) + "]: " + spec;
+}
+
 bool parse_aspect_ratio(const std::string& spec, float& out_aspect, std::string& err) {
     const std::string s = to_lower(trim(spec));
     if (s.empty() || s == "auto" || s == "source") {
@@ -760,8 +766,8 @@ bool parse_aspect_ratio(const std::string& spec, float& out_aspect, std::string&
             return false;
         }
         const float ar = w / h;
-        if (!std::isfinite(ar) || ar < 0.2f || ar > 5.0f) {
-            err = "Aspect ratio out of supported range [0.2, 5.0]: " + spec;
+        if (!std::isfinite(ar) || ar < kMinAspect || ar > kMaxAspect) {
+            err = aspect_range_error(spec);
             return false;
         }
         out_aspect = ar;
@@ -772,12 +778,17 @@ bool parse_aspect_ratio(const std::string& spec, float& out_aspect, std::string&
         err = "Invalid aspect ratio '" + spec + "' (expected e.g. auto, 16:9, 4:3, 1:1, 9:16)";
         return false;
     }
-    if (!std::isfinite(ar) || ar < 0.2f || ar > 5.0f) {
-        err = "Aspect ratio out of supported range [0.2, 5.0]: " + spec;
+    if (!std::isfinite(ar) || ar < kMinAspect || ar > kMaxAspect) {
+        err = aspect_range_error(spec);
         return false;
     }
     out_aspect = ar;
     return true;
+}
+
+std::string output_size_range() {
+    const std::string lo = "[" + std::to_string(kMinFrameDim) + "..";
+    return lo + std::to_string(kMaxOutputWidth) + "]x" + lo + std::to_string(kMaxOutputHeight) + "]";
 }
 
 bool parse_frame_size(const std::string& spec, int& out_w, int& out_h, std::string& err) {
@@ -799,8 +810,8 @@ bool parse_frame_size(const std::string& spec, int& out_w, int& out_h, std::stri
         err = "Invalid frame size '" + spec + "' (expected WxH, e.g. 1280x720)";
         return false;
     }
-    if (w < 64 || w > 3840 || h < 64 || h > 2160) {
-        err = "Frame size out of range [64..3840]x[64..2160]: " + spec;
+    if (w < kMinFrameDim || w > kMaxOutputWidth || h < kMinFrameDim || h > kMaxOutputHeight) {
+        err = "Frame size out of range " + output_size_range() + ": " + spec;
         return false;
     }
     out_w = w;
@@ -810,25 +821,27 @@ bool parse_frame_size(const std::string& spec, int& out_w, int& out_h, std::stri
 
 void compute_output_dimensions(int src_w, int src_h, float target_aspect,
                                int req_w, int req_h, int& out_w, int& out_h) {
-    src_w = std::max(64, src_w);
-    src_h = std::max(64, src_h);
+    src_w = std::max(kMinFrameDim, src_w);
+    src_h = std::max(kMinFrameDim, src_h);
     if (req_w > 0 && req_h > 0) {
-        out_w = std::clamp(req_w, 64, 3840);
-        out_h = std::clamp(req_h, 64, 2160);
+        out_w = std::clamp(req_w, kMinFrameDim, kMaxOutputWidth);
+        out_h = std::clamp(req_h, kMinFrameDim, kMaxOutputHeight);
     } else {
         float max_w = static_cast<float>(src_w);
         float max_h = static_cast<float>(src_h);
         compute_max_crop(src_w, src_h, target_aspect, max_w, max_h);
-        if (max_w > 3840.0f || max_h > 2160.0f) {
-            const float scale = std::min(3840.0f / max_w, 2160.0f / max_h);
+        constexpr float limit_w = kMaxOutputWidth;
+        constexpr float limit_h = kMaxOutputHeight;
+        if (max_w > limit_w || max_h > limit_h) {
+            const float scale = std::min(limit_w / max_w, limit_h / max_h);
             max_w *= scale;
             max_h *= scale;
         }
-        out_w = std::clamp(static_cast<int>(std::lround(max_w)), 64, 3840);
-        out_h = std::clamp(static_cast<int>(std::lround(max_h)), 64, 2160);
+        out_w = std::clamp(static_cast<int>(std::lround(max_w)), kMinFrameDim, kMaxOutputWidth);
+        out_h = std::clamp(static_cast<int>(std::lround(max_h)), kMinFrameDim, kMaxOutputHeight);
     }
-    out_w = std::max(64, out_w & ~1);
-    out_h = std::max(64, out_h & ~1);
+    out_w = std::max(kMinFrameDim, out_w & ~1);
+    out_h = std::max(kMinFrameDim, out_h & ~1);
 }
 
 void crop_and_resize_rgb(const uint8_t* src_rgb, int src_w, int src_h,

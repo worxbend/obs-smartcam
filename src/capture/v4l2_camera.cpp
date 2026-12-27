@@ -1,6 +1,7 @@
 #include "v4l2_camera.hpp"
 
 #include "capture/v4l2_util.hpp"
+#include "features/limits.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -26,7 +27,7 @@ namespace ofe {
 
 namespace {
 
-constexpr int kMaxImageDim = 8192;
+constexpr int kMaxImageDim = kMaxFrameDim;
 constexpr off_t kMaxJpegFileBytes = 64 * 1024 * 1024; // 64 MiB
 constexpr uint32_t kMaxV4L2Buffers = 32;
 constexpr uint32_t kMaxV4L2Formats = 256;

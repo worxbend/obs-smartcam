@@ -1,17 +1,13 @@
 #include "jpeg_encoder.hpp"
 
+#include "features/limits.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <new>
 #include <turbojpeg.h>
 
 namespace ofe {
-
-namespace {
-
-constexpr int kMaxJpegDim = 8192;
-
-} // namespace
 
 JpegEncoder::~JpegEncoder() {
     reset();
@@ -31,7 +27,7 @@ void JpegEncoder::reset() {
 
 bool JpegEncoder::encode_rgb(const uint8_t* rgb, int width, int height, int quality,
                              std::vector<uint8_t>& out, std::string& err) {
-    if (!rgb || width <= 0 || height <= 0 || width > kMaxJpegDim || height > kMaxJpegDim) {
+    if (!rgb || width <= 0 || height <= 0 || width > kMaxFrameDim || height > kMaxFrameDim) {
         err = "Invalid RGB frame dimensions for JPEG encoding";
         return false;
     }

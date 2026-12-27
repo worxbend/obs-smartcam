@@ -10,6 +10,7 @@
 #include "features/emotion_trigger.hpp"
 #include "features/frame_motion.hpp"
 #include "features/gesture_reactions.hpp"
+#include "features/limits.hpp"
 #include "overlay/overlay_renderer.hpp"
 #include "server/obs_server.hpp"
 #include "vision/frame_sharpener.hpp"
@@ -252,7 +253,7 @@ void output_dimensions(const ofe::AppConfig& cfg, const ofe::V4L2Camera& camera,
                                    cfg.req_frame_width, cfg.req_frame_height, out_w, out_h);
     constexpr int kEnhancedHeight = 720;
     if (cfg.enhance && cfg.req_frame_height == 0 && out_h > kEnhancedHeight) {
-        out_w = std::max(64, static_cast<int>(static_cast<int64_t>(out_w) * kEnhancedHeight / out_h) & ~1);
+        out_w = std::max(ofe::kMinFrameDim, static_cast<int>(static_cast<int64_t>(out_w) * kEnhancedHeight / out_h) & ~1);
         out_h = kEnhancedHeight;
     }
 }

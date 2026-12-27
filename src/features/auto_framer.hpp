@@ -173,6 +173,9 @@ std::string framing_state_to_json(const FramingState& st);
 // Parse aspect ratio string ("auto", "16:9", "4:3", "1:1", "9:16", or positive float like "1.5").
 bool parse_aspect_ratio(const std::string& spec, float& out_aspect, std::string& err);
 
+// The accepted output sizes as text, for error messages.
+std::string output_size_range();
+
 // Parse frame output size string ("auto" or "WxH", e.g. "1280x720", "720x720").
 bool parse_frame_size(const std::string& spec, int& out_w, int& out_h, std::string& err);
 

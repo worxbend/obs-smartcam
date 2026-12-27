@@ -1,5 +1,7 @@
 #pragma once
 
+#include "features/limits.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -39,9 +41,6 @@ public:
     virtual void close() = 0;
     virtual std::string label() const = 0;
 };
-
-// The driver stores device names in a 32-byte field.
-inline constexpr size_t kMaxVirtualCameraName = 31;
 
 // "Worxbend Camera (<input device>)", shortening the input's name to fit kMaxVirtualCameraName.
 std::string default_virtual_camera_name(const std::string& input_card);

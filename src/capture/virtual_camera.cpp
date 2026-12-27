@@ -25,7 +25,6 @@ namespace ofe {
 
 namespace {
 
-constexpr int kMaxOutputDim = 8192;
 constexpr const char* kLoopbackDriver = "v4l2 loopback";
 
 bool looks_like_obs_device(std::string label) {
@@ -289,8 +288,8 @@ private:
         const v4l2_pix_format& pix = fmt.fmt.pix;
         const size_t stride = std::max<size_t>(pix.bytesperline, static_cast<size_t>(pix.width) * 2);
         if (pix.pixelformat != V4L2_PIX_FMT_YUYV || pix.width < 2 || pix.height < 2 ||
-            pix.width % 2 != 0 || pix.width > kMaxOutputDim || pix.height > kMaxOutputDim ||
-            stride > static_cast<size_t>(kMaxOutputDim) * 4 || pix.sizeimage < stride * pix.height) {
+            pix.width % 2 != 0 || pix.width > kMaxFrameDim || pix.height > kMaxFrameDim ||
+            stride > static_cast<size_t>(kMaxFrameDim) * 4 || pix.sizeimage < stride * pix.height) {
             err = path + " (" + probe.card + ") is locked to an unsupported format";
             return false;
         }

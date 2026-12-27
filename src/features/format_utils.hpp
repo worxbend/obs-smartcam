@@ -77,6 +77,12 @@ inline std::ostringstream make_json_stream(int precision = 4) {
     return os;
 }
 
+inline std::string format_fixed(float value, int decimals) {
+    std::ostringstream os = make_json_stream(decimals);
+    os << value;
+    return os.str();
+}
+
 inline void write_json_string(std::ostringstream& os, std::string_view sv) {
     static constexpr char kHex[] = "0123456789abcdef";
     os << '"';
