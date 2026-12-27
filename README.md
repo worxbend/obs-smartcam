@@ -386,6 +386,11 @@ git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy -p build --quiet
 
 # Check the format of the C++ lines changed since origin/main
 ./scripts/check_format.sh
+
+# Feed random input to the HTTP parser (or mjpeg_replay_fuzz) for a minute; needs Clang
+cmake -S . -B build-fuzz -G Ninja -DSMARTCAM_FUZZERS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build-fuzz && mkdir -p build-fuzz/new
+build-fuzz/tests/fuzz/http_protocol_fuzz -max_total_time=60 build-fuzz/new tests/fuzz/corpus/http
 ```
 
 ### Measure performance

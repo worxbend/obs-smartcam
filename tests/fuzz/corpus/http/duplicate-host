@@ -1,0 +1,5 @@
+HEAD / HTTP/1.0
+Host: a
+Host: b
+Origin: null
+

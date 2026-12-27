@@ -79,6 +79,48 @@ jobs:
           LLVM_SUFFIX: "-18"
         run: ./scripts/check_format.sh ${BASE:+"${BASE}"}
 
+  # Like lint: nothing waits for this job.
+  fuzz:
+    name: Fuzz the HTTP parser & MJPEG replay
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Clang 18
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev cmake ninja-build
+
+      - name: Build the fuzzers
+        run: |
+          cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DSMARTCAM_FUZZERS=ON \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
+          cmake --build build-fuzz
+
+      # A crash is a real defect. Its input is uploaded, to become a unit test.
+      - name: Fuzz each for 60 seconds
+        run: |
+          mkdir -p new/http new/mjpeg crashes
+          STATUS=0
+          build-fuzz/tests/fuzz/http_protocol_fuzz -max_total_time=60 -artifact_prefix=crashes/http- \
+            new/http tests/fuzz/corpus/http || STATUS=1
+          build-fuzz/tests/fuzz/mjpeg_replay_fuzz -max_total_time=60 -artifact_prefix=crashes/mjpeg- \
+            -seed_inputs=models/test.jpg new/mjpeg || STATUS=1
+          exit "${STATUS}"
+
+      - name: Upload the inputs that crash
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crashes
+          path: crashes/
+          if-no-files-found: ignore
+
   build:
     name: Build & Verify (linux-${{ matrix.arch }})
     needs: checks

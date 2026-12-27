@@ -1,0 +1,3 @@
+GET /camera?mirror=1&name=hearts HTTP/1.1
+Host: 127.0.0.1:8787
+

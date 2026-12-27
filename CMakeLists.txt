@@ -14,6 +14,7 @@ option(SMARTCAM_STATIC_TURBOJPEG "Statically link libturbojpeg.a when available 
 option(SMARTCAM_REQUIRE_STATIC_TURBOJPEG "Fail configure if SMARTCAM_STATIC_TURBOJPEG=ON and libturbojpeg.a is not found" OFF)
 option(SMARTCAM_SANITIZERS "Enable ASan+UBSan on obs-smartcam libraries, executable, and test targets" OFF)
 option(SMARTCAM_TSAN "Enable ThreadSanitizer on obs-smartcam libraries, executable, and test targets" OFF)
+option(SMARTCAM_FUZZERS "Build only the libFuzzer targets in tests/fuzz (needs Clang)" OFF)
 option(SMARTCAM_REQUIRE_NODE "Fail configure if Node.js, which runs the web page tests, is not found" OFF)
 
 if(SMARTCAM_SANITIZERS AND SMARTCAM_TSAN)
@@ -35,6 +36,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+if(SMARTCAM_FUZZERS)
+    add_subdirectory(tests/fuzz)
+    return()
 endif()
 
 find_package(Threads REQUIRED)

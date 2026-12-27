@@ -1,0 +1,5 @@
+GET /snapshot.jpg HTTP/1.1
+Host: example.com
+Origin: https://example.com
+Sec-Fetch-Site: cross-site
+
