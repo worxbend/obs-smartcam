@@ -341,6 +341,10 @@ void test_http_framing_methods_security_and_snapshot() {
                             "frame-ancestors 'self'\r\n") != std::string::npos);
         CHECK(all_page.find("X-Frame-Options: SAMEORIGIN\r\n") != std::string::npos);
         CHECK(all_page.find("<script") == std::string::npos);
+        // The /camera page inside sets the stage's ratio
+        CHECK(all_page.find("<main id=\"all-stage\">") != std::string::npos);
+        CHECK(all_page.find("aspect-ratio: var(--ratio)") != std::string::npos);
+        CHECK(http_request(port, "GET", "/camera").find("setProperty(\"--ratio\"") != std::string::npos);
         for (const char* embedded : {"\"/camera?", "\"/emotion?", "\"/reactions?framed=1"}) {
             CHECK(all_page.find(embedded) != std::string::npos);
         }

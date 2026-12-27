@@ -315,6 +315,19 @@ inline constexpr std::string_view kCameraPageHtml = R"HTML(<!doctype html>
     }, delay);
   }
 
+  // /all cannot measure the picture itself, as it runs no script.
+  function shareAspectWithAllPage() {
+    if (!cam.naturalWidth || !cam.naturalHeight) return;
+    try {
+      const stage = window.frameElement && window.frameElement.parentElement;
+      if (stage && stage.id === "all-stage") {
+        stage.style.setProperty("--ratio", cam.naturalWidth / cam.naturalHeight);
+      }
+    } catch {
+      // Embedded in a page of another origin.
+    }
+  }
+
   function startStream(forceRestart = false) {
     if (destroyed || document.hidden || !cameraEnabled) return;
     if (streamActive && !forceRestart) return;
@@ -332,6 +345,7 @@ inline constexpr std::string_view kCameraPageHtml = R"HTML(<!doctype html>
     cam.onload = () => {
       if (destroyed || document.hidden || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
       streamDelayMs = 500;
+      shareAspectWithAllPage();
     };
     const onStreamFail = () => scheduleStreamRetry(myGen);
     cam.onerror = onStreamFail;
