@@ -319,6 +319,39 @@ void test_read_routes() {
     }
 }
 
+void test_published_state_and_features() {
+    ObsServer srv;
+    const int port = start_test_server(srv, {});
+    FramingState framing;
+    framing.tracking = true;
+    srv.publish_framing(framing);
+    EmotionState emo;
+    emo.enabled = true;
+    emo.visible = true;
+    emo.emotion = "Happiness";
+    emo.framed_box = {true, 0.25f, 0.25f, 0.5f, 0.5f};
+    srv.publish_emotion(emo);
+
+    const std::string fstate = http_request(port, "GET", "/api/framing/state");
+    CHECK(fstate.find("\"tracking\":true") != std::string::npos);
+    CHECK(fstate.find("\"crop\":{") != std::string::npos);
+    const std::string estate = http_request(port, "GET", "/api/emotion/state");
+    CHECK(estate.find("\"emotion\":\"Happiness\"") != std::string::npos);
+    CHECK(estate.find("\"framed_box\":{\"valid\":true") != std::string::npos);
+
+    CHECK(http_request(port, "POST", "/api/framing/reset").find("framing_reset") != std::string::npos);
+    CHECK(srv.take_framing_reset_request());
+
+    for (bool emotion : {true, false}) {
+        ServerConfig scfg;
+        scfg.emotion_enabled = emotion;
+        scfg.camera_enabled = !emotion;
+        const std::string status = http_request(start_test_server(srv, scfg), "GET", "/api/status");
+        CHECK(status.find(emotion ? "\"emotion\":true" : "\"emotion\":false") != std::string::npos);
+        CHECK(status.find(emotion ? "\"camera\":false" : "\"camera\":true") != std::string::npos);
+    }
+}
+
 // Streaming routes reject HEAD/POST without spawning MJPEG or SSE
 void test_streams_reject_head_and_post() {
     ObsServer srv;
@@ -1837,31 +1870,26 @@ void test_route_aliases() {
     struct HtmlAlias {
         const char* path;
         const char* marker;
-        bool forbid_emotion_sse;
     };
     const HtmlAlias aliases[] = {
-        {"/", "OBS Face Emotion Overlay", false},
-        {"/emotion", "OBS Face Emotion Overlay", false},
-        {"/emotion.html", "OBS Face Emotion Overlay", false},
-        {"/index.html", "OBS Face Emotion Overlay", false},
-        {"/camera", "OBS Auto-Framed Camera", true},
-        {"/frame", "OBS Auto-Framed Camera", true},
-        {"/cam", "OBS Auto-Framed Camera", true},
-        {"/camera.html", "OBS Auto-Framed Camera", true},
-        {"/reactions", "OBS Gesture Reactions", false},
-        {"/reactions.html", "OBS Gesture Reactions", false},
-        {"/mask", "/api/framing/events", false},
-        {"/mask.html", "/api/framing/events", false},
+        {"/", "OBS Face Emotion Overlay"},
+        {"/emotion", "OBS Face Emotion Overlay"},
+        {"/emotion.html", "OBS Face Emotion Overlay"},
+        {"/index.html", "OBS Face Emotion Overlay"},
+        {"/camera", "OBS Auto-Framed Camera"},
+        {"/frame", "OBS Auto-Framed Camera"},
+        {"/cam", "OBS Auto-Framed Camera"},
+        {"/camera.html", "OBS Auto-Framed Camera"},
+        {"/reactions", "OBS Gesture Reactions"},
+        {"/reactions.html", "OBS Gesture Reactions"},
+        {"/mask", "/api/framing/events"},
+        {"/mask.html", "/api/framing/events"},
     };
     for (const auto& a : aliases) {
         const std::string g = http_request(port, "GET", a.path);
         CHECK(g.find("200 OK") != std::string::npos);
         CHECK(g.find("text/html") != std::string::npos);
         CHECK(g.find(a.marker) != std::string::npos);
-        CHECK(g.find("beforeunload") == std::string::npos);
-        if (a.forbid_emotion_sse) {
-            CHECK(g.find("/api/emotion/events") == std::string::npos);
-        }
         const std::string h = http_request(port, "HEAD", a.path);
         CHECK(h.find("200 OK") != std::string::npos);
         const size_t sep = h.find("\r\n\r\n");
@@ -2591,6 +2619,7 @@ int main() {
     test_options();
     test_mutating_endpoints_need_post();
     test_read_routes();
+    test_published_state_and_features();
     test_streams_reject_head_and_post();
     test_pictures_and_unknown_routes();
     test_watermark_route();

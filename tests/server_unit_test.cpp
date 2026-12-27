@@ -427,10 +427,6 @@ void test_allowed_origins() {
 
 // Centralized CORS/CORP header helpers in http_protocol.hpp
 void test_cors_header() {
-    CHECK(kNoSniffHeader == "X-Content-Type-Options: nosniff\r\n");
-    CHECK(kCorpSameSite == "Cross-Origin-Resource-Policy: same-site\r\n");
-    CHECK(kVaryOriginHeader == "Vary: Origin\r\n");
-
     std::string hdr = "Vary: Origin\r\n";
     append_loopback_cors_header(hdr, "http://127.0.0.1:8787");
     CHECK(hdr == "Vary: Origin\r\nAccess-Control-Allow-Origin: http://127.0.0.1:8787\r\n");

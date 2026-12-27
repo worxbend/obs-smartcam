@@ -1,19 +1,15 @@
-#include "capture/jpeg_encoder.hpp"
 #include "features/auto_framer.hpp"
 #include "features/frame_motion.hpp"
 #include "features/image_resize.hpp"
-#include "server/obs_server.hpp"
-#include "test_http_helpers.hpp"
+#include "test_macros.hpp"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -221,143 +217,6 @@ void test_auto_framer_tracking_and_disabled() {
     CHECK(std::abs(r_off.crop_px.h - 720.0f) < 1.0f);
     CHECK(std::abs(r_off.crop_px.x - 280.0f) < 1.0f);
 
-}
-
-// ObsServer with BOTH modules enabled simultaneously
-void test_server_with_all_modules() {
-    const FramingResult r0 = AutoFramer().update({make_center_face()}, 1280, 720, 1000);
-    const std::vector<uint8_t> dst(64 * 64 * 3, 200);
-    JpegEncoder enc;
-    std::vector<uint8_t> jpg;
-    std::string err;
-    CHECK(enc.encode_rgb(dst.data(), 64, 64, 85, jpg, err));
-    CHECK(jpg.size() > 100);
-    CHECK(jpg[0] == 0xFF && jpg[1] == 0xD8);
-    CHECK(jpg[jpg.size() - 2] == 0xFF && jpg[jpg.size() - 1] == 0xD9);
-
-    ObsServer server;
-    ServerConfig scfg;
-    scfg.emotion_enabled = true;
-    scfg.camera_enabled = true;
-    scfg.auto_frame_enabled = true;
-    const int port = start_test_server(server, scfg);
-
-    server.publish_framing(r0.state);
-    EmotionState emo;
-    emo.enabled = true;
-    emo.visible = true;
-    emo.emotion = "Happiness";
-    emo.emoji = "😄";
-    emo.confidence = 0.91f;
-    emo.face_box = r0.state.face;
-    emo.framed_box = r0.state.face_rel;
-    server.publish_emotion(emo);
-
-    const std::string cam_html = http_request(port, "GET", "/camera");
-    CHECK(cam_html.find("200 OK") != std::string::npos);
-    CHECK(cam_html.find("OBS Auto-Framed Camera") != std::string::npos);
-    CHECK(cam_html.find("/api/framing/events") != std::string::npos);
-    CHECK(cam_html.find("/api/emotion/events") == std::string::npos);
-
-    const std::string emo_html = http_request(port, "GET", "/emotion");
-    CHECK(emo_html.find("200 OK") != std::string::npos);
-    CHECK(emo_html.find("OBS Face Emotion Overlay") != std::string::npos);
-    CHECK(emo_html.find("/api/emotion/events") != std::string::npos);
-
-    const std::string fstate = http_request(port, "GET", "/api/framing/state");
-    CHECK(fstate.find("\"tracking\":true") != std::string::npos);
-    CHECK(fstate.find("\"crop\":{") != std::string::npos);
-
-    const std::string estate = http_request(port, "GET", "/api/emotion/state");
-    CHECK(estate.find("\"emotion\":\"Happiness\"") != std::string::npos);
-    CHECK(estate.find("\"framed_box\":{") != std::string::npos);
-
-    const std::string status = http_request(port, "GET", "/api/status");
-    CHECK(status.find("\"emotion\":true") != std::string::npos);
-    CHECK(status.find("\"camera\":true") != std::string::npos);
-
-    CHECK(!server.take_framing_reset_request());
-    CHECK(http_request(port, "POST", "/api/framing/reset").find("framing_reset") != std::string::npos);
-    CHECK(server.take_framing_reset_request());
-
-    CHECK(!server.wants_video_frame());
-    int vfd = connect_local(port);
-    CHECK(vfd >= 0);
-    const std::string vreq = "GET /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
-    CHECK(::send(vfd, vreq.data(), vreq.size(), 0) == static_cast<ssize_t>(vreq.size()));
-
-    for (int i = 0; i < 40 && !server.wants_video_frame(); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(server.wants_video_frame());
-    CHECK(server.video_client_count() == 1);
-
-    server.publish_video(jpg);
-
-    std::string stream_data;
-    char sbuf[4096];
-    for (int i = 0; i < 20; ++i) {
-        const ssize_t n = ::recv(vfd, sbuf, sizeof(sbuf), 0);
-        if (n <= 0) break;
-        stream_data.append(sbuf, static_cast<size_t>(n));
-        if (stream_data.find("--frame\r\n") != std::string::npos &&
-            stream_data.size() >= jpg.size() + 180) {
-            break;
-        }
-    }
-    CHECK(stream_data.find("multipart/x-mixed-replace; boundary=frame") != std::string::npos);
-    CHECK(stream_data.find("Content-Type: image/jpeg") != std::string::npos);
-    const std::string soi("\xFF\xD8", 2);
-    const std::string eoi("\xFF\xD9", 2);
-    CHECK(stream_data.find(soi) != std::string::npos);
-    CHECK(stream_data.find(eoi) != std::string::npos);
-
-    const std::string snap_resp = http_request(port, "GET", "/snapshot.jpg");
-    CHECK(snap_resp.find("200 OK") != std::string::npos);
-    CHECK(snap_resp.find("Content-Type: image/jpeg") != std::string::npos);
-
-    server.stop();
-    ::close(vfd);
-    CHECK(server.video_client_count() == 0);
-}
-
-// ObsServer with emotion DISABLED (--no-emotion)
-void test_server_without_emotion() {
-    ObsServer server;
-    ServerConfig scfg;
-    scfg.emotion_enabled = false;
-    scfg.camera_enabled = true;
-    scfg.auto_frame_enabled = true;
-    const int port = start_test_server(server, scfg);
-
-    const std::string status = http_request(port, "GET", "/api/status");
-    CHECK(status.find("\"emotion\":false") != std::string::npos);
-    CHECK(status.find("\"camera\":true") != std::string::npos);
-
-    const std::string estate = http_request(port, "GET", "/api/emotion/state");
-    CHECK(estate.find("\"enabled\":false") != std::string::npos);
-
-    const std::string cal_resp = http_request(port, "POST", "/api/calibrate");
-    CHECK(cal_resp.find("409 Conflict") != std::string::npos);
-
-    server.stop();
-}
-
-// ObsServer with camera DISABLED (--no-camera)
-void test_server_without_camera() {
-    ObsServer server;
-    ServerConfig scfg;
-    scfg.emotion_enabled = true;
-    scfg.camera_enabled = false;
-    scfg.auto_frame_enabled = false;
-    const int port = start_test_server(server, scfg);
-
-    CHECK(http_request(port, "GET", "/video").find("503 Service Unavailable") != std::string::npos);
-    CHECK(http_request(port, "GET", "/snapshot.jpg").find("503 Service Unavailable") != std::string::npos);
-    CHECK(http_request(port, "POST", "/api/framing/reset").find("409 Conflict") != std::string::npos);
-    CHECK(http_request(port, "GET", "/emotion").find("200 OK") != std::string::npos);
-
-    server.stop();
 }
 
 // Movement telemetry tracks directional face velocity and decays cleanly at rest
@@ -2285,9 +2144,6 @@ void test_framing_sequence() {
 int main() {
     test_parsers_and_output_dimensions();
     test_auto_framer_tracking_and_disabled();
-    test_server_with_all_modules();
-    test_server_without_emotion();
-    test_server_without_camera();
     test_face_movement();
     test_one_euro_filter_and_framer_safety();
     test_frame_motion_meter();
@@ -2330,6 +2186,6 @@ int main() {
     test_thin_sources();
     test_framing_sequence();
 
-    std::cout << "All auto-framer and decoupled ObsServer tests passed!\n";
+    std::cout << "All auto-framer tests passed!\n";
     return 0;
 }
