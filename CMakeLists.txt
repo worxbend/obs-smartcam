@@ -2,10 +2,11 @@ cmake_minimum_required(VERSION 3.20)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
 endif()
-project(obs-smartcam VERSION 0.5.0 LANGUAGES C CXX ASM)
+project(obs-smartcam VERSION 0.6.0 LANGUAGES C CXX ASM)
 
+# Releases pass SMARTCAM_VERSION; any other build is a development build of the next release.
 if(NOT DEFINED SMARTCAM_VERSION OR SMARTCAM_VERSION STREQUAL "")
-    set(SMARTCAM_VERSION "${PROJECT_VERSION}")
+    set(SMARTCAM_VERSION "${PROJECT_VERSION}-dev")
 endif()
 
 option(SMARTCAM_EMBED_MODELS "Embed ncnn AI models directly in .rodata for a single self-contained binary" ON)

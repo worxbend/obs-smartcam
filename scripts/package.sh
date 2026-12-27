@@ -10,7 +10,7 @@ Build, test, audit, and package self-contained Linux release artifacts.
 
 Environment variables:
   TARGET_ARCH       Target architecture: amd64 or arm64 (default: host arch)
-  SMARTCAM_VERSION  Release version string (default: project VERSION from CMakeLists.txt)
+  SMARTCAM_VERSION  Release version string (default: project VERSION from CMakeLists.txt + "-dev")
   BUILD_DIR         CMake build directory (default: <repo>/build-package)
   DIST_DIR          Output directory for release artifacts (default: <repo>/dist)
 EOF
@@ -91,7 +91,7 @@ esac
 if [[ -n "${SMARTCAM_VERSION:-}" ]]; then
     VERSION="${SMARTCAM_VERSION}"
 else
-    VERSION="$(awk -F'VERSION ' '/project\(obs-smartcam VERSION/ { split($2, a, " "); print a[1]; exit }' "${ROOT_DIR}/CMakeLists.txt")"
+    VERSION="$(awk -F'VERSION ' '/project\(obs-smartcam VERSION/ { split($2, a, " "); print a[1]; exit }' "${ROOT_DIR}/CMakeLists.txt")-dev"
 fi
 VERSION="${VERSION#[vV]}"
 VERSION_REGEX='^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
