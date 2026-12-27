@@ -13,6 +13,7 @@
 #include <iostream>
 #include <poll.h>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -279,6 +280,41 @@ void test_device_list() {
     CHECK(list_video_devices(dir).empty());
 }
 
+// Parameters and paths that are refused without the fake driver
+void test_open_real_paths() {
+    V4L2Camera cam;
+    std::string err;
+    CHECK(!cam.open("/dev/nonexistent_smartcam_video", 0, 480, 30, err));
+    CHECK(!cam.open("/dev/nonexistent_smartcam_video", 640, 0, 30, err));
+    CHECK(!cam.open("/dev/nonexistent_smartcam_video", 640, 480, 0, err));
+    CHECK(!cam.open("/dev/nonexistent_smartcam_video", 640, 480, 30, err));
+    CHECK(err.find("Cannot open /dev/nonexistent_smartcam_video:") != std::string::npos);
+    CHECK(!cam.open("/dev/null", 640, 480, 30, err));
+    CHECK(err.find("VIDIOC_QUERYCAP") != std::string::npos);
+    CHECK(!cam.disconnected());
+    CHECK(cam.width() == 0 && cam.height() == 0 && cam.bytesperline() == 0);
+
+    FrameRGB frame;
+    CHECK(!cam.grab_rgb(frame, 10, err));
+    CHECK(err == "Camera not open");
+    CHECK(!cam.disconnected());
+}
+
+// Non-character device paths (regular file, directory) must be rejected by S_ISCHR before VIDIOC_QUERYCAP
+void test_open_no_character_device() {
+    const auto tmp_dir = std::filesystem::temp_directory_path();
+    const auto valid_path = tmp_dir / ("smartcam_no_camera_" + std::to_string(::getpid()));
+    std::ofstream(valid_path) << "not a device";
+    V4L2Camera non_chr_cam;
+    std::string nc_err;
+    CHECK(!non_chr_cam.open(valid_path.string(), 640, 480, 30, nc_err));
+    CHECK(nc_err.find("not a character device") != std::string::npos);
+    CHECK(!non_chr_cam.open(tmp_dir.string(), 640, 480, 30, nc_err));
+    CHECK(nc_err.find("Cannot open") != std::string::npos ||
+          nc_err.find("not a character device") != std::string::npos);
+    std::filesystem::remove(valid_path);
+}
+
 } // namespace
 
 int main() {
@@ -289,6 +325,8 @@ int main() {
     test_newest_frame();
     test_lost_camera();
     test_device_list();
+    test_open_real_paths();
+    test_open_no_character_device();
     std::cout << "All V4L2 camera tests passed!\n";
     return 0;
 }

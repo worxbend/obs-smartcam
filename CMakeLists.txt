@@ -387,7 +387,15 @@ smartcam_add_test(reactions_test
     LIBS obs_smartcam_core
     LABELS core tsan_safe
 )
-smartcam_add_test(capture_vision_test
+smartcam_add_test(jpeg_test
+    LIBS obs_smartcam_core obs_smartcam_capture
+    LABELS capture tsan_safe
+)
+smartcam_add_test(replay_test
+    LIBS obs_smartcam_core obs_smartcam_capture
+    LABELS capture tsan_safe
+)
+smartcam_add_test(video_worker_test
     LIBS obs_smartcam_core obs_smartcam_capture
     LABELS capture tsan_safe
 )
