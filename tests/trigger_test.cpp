@@ -506,11 +506,9 @@ void test_calibrator_reset_min_samples_and_extreme_logits() {
     CHECK(!cal.is_calibrating() && !cal.is_calibrated() && cal.sample_count() == 0);
 }
 
-void test_hidden_state_sync_clamps_saturation_and_escaping() {
-    // 12. Hidden-state synchronization, upper-bound clamping, INT64_MAX saturation, and JSON escaping
+void test_hidden_state_names() {
     const EmotionPrediction happy = make_happy_pred();
     const EmotionPrediction neutral = make_neutral_pred();
-    const EmotionPrediction resting_angry = make_resting_angry_pred();
     const NormalizedBox box = make_default_box();
 
     TriggerConfig cfg_sync;
@@ -550,8 +548,12 @@ void test_hidden_state_sync_clamps_saturation_and_escaping() {
     auto hs5 = trig_sync.update_no_face(1900);
     CHECK(!hs5.visible);
     CHECK(hs5.emotion_index == 5 && hs5.emotion == "Neutral" && hs5.emoji == "😐" && hs5.confidence == 0.0f);
+}
 
-    // Saturated int64 addition near INT64_MAX & hold_ms clamped <= 600000
+// Saturated int64 addition near INT64_MAX & hold_ms clamped <= 600000
+void test_huge_hold_time() {
+    const EmotionPrediction happy = make_happy_pred();
+    const NormalizedBox box = make_default_box();
     TriggerConfig cfg_huge;
     cfg_huge.threshold = 0.65f;
     cfg_huge.hold_ms = std::numeric_limits<int64_t>::max();
@@ -566,53 +568,60 @@ void test_hidden_state_sync_clamps_saturation_and_escaping() {
     CHECK(sh2.visible);
     auto sh3 = trig_huge.update_no_face(near_max);
     CHECK(sh3.visible);
+}
 
-    // NaN / Inf EmotionPrediction fed directly into EmotionTrigger::update (smooth_alpha == 0 and > 0)
-    {
-        const float kNaN = std::numeric_limits<float>::quiet_NaN();
-        const float kInf = std::numeric_limits<float>::infinity();
-        EmotionPrediction bad_pred{};
-        bad_pred.probs.fill(kNaN);
-        bad_pred.probs[4] = kInf;
-        bad_pred.probs[7] = -kInf;
-        bad_pred.has_va = true;
-        bad_pred.valence = kNaN;
-        bad_pred.arousal = kInf;
+// NaN / Inf EmotionPrediction fed directly into EmotionTrigger::update (smooth_alpha == 0 and > 0)
+void test_non_finite_prediction() {
+    const EmotionPrediction happy = make_happy_pred();
+    const NormalizedBox box = make_default_box();
+    const float kNaN = std::numeric_limits<float>::quiet_NaN();
+    const float kInf = std::numeric_limits<float>::infinity();
+    EmotionPrediction bad_pred{};
+    bad_pred.probs.fill(kNaN);
+    bad_pred.probs[4] = kInf;
+    bad_pred.probs[7] = -kInf;
+    bad_pred.has_va = true;
+    bad_pred.valence = kNaN;
+    bad_pred.arousal = kInf;
 
-        for (float alpha : {0.0f, 0.5f}) {
-            TriggerConfig ncfg;
-            ncfg.threshold = 0.70f;
-            ncfg.smooth_alpha = alpha;
-            EmotionTrigger nt(ncfg);
-            auto s_bad = nt.update(bad_pred, box, 1000);
-            CHECK(!s_bad.visible);
-            CHECK(std::isfinite(s_bad.confidence) && s_bad.confidence == 0.0f);
-            CHECK(std::isfinite(s_bad.valence) && s_bad.valence == 0.0f);
-            CHECK(std::isfinite(s_bad.arousal) && s_bad.arousal == 0.0f);
-            CHECK(s_bad.emotion_index == 5 && s_bad.emotion == "Neutral");
+    for (float alpha : {0.0f, 0.5f}) {
+        TriggerConfig ncfg;
+        ncfg.threshold = 0.70f;
+        ncfg.smooth_alpha = alpha;
+        EmotionTrigger nt(ncfg);
+        auto s_bad = nt.update(bad_pred, box, 1000);
+        CHECK(!s_bad.visible);
+        CHECK(std::isfinite(s_bad.confidence) && s_bad.confidence == 0.0f);
+        CHECK(std::isfinite(s_bad.valence) && s_bad.valence == 0.0f);
+        CHECK(std::isfinite(s_bad.arousal) && s_bad.arousal == 0.0f);
+        CHECK(s_bad.emotion_index == 5 && s_bad.emotion == "Neutral");
 
-            auto s_rec = nt.update(happy, box, 1033);
-            CHECK(std::isfinite(s_rec.confidence) && std::isfinite(s_rec.valence) && std::isfinite(s_rec.arousal));
-            if (alpha == 0.0f) {
-                CHECK(s_rec.visible && s_rec.emotion == "Happiness");
-            }
+        auto s_rec = nt.update(happy, box, 1033);
+        CHECK(std::isfinite(s_rec.confidence) && std::isfinite(s_rec.valence) && std::isfinite(s_rec.arousal));
+        if (alpha == 0.0f) {
+            CHECK(s_rec.visible && s_rec.emotion == "Happiness");
         }
     }
+}
 
-    // All-disabled emotion mask never triggers and stays consistent on Neutral / 0.0f
-    {
-        TriggerConfig off_mask;
-        off_mask.enabled.fill(false);
-        off_mask.threshold = 0.50f;
-        off_mask.smooth_alpha = 0.0f;
-        EmotionTrigger t_off(off_mask);
-        auto s_off = t_off.update(happy, box, 1000);
-        CHECK(!s_off.visible);
-        CHECK(s_off.emotion_index == 5 && s_off.emotion == "Neutral" && s_off.emoji == "😐");
-        CHECK(s_off.confidence == 0.0f);
-    }
+// All-disabled emotion mask never triggers and stays consistent on Neutral / 0.0f
+void test_no_emotion_enabled() {
+    const EmotionPrediction happy = make_happy_pred();
+    const NormalizedBox box = make_default_box();
+    TriggerConfig off_mask;
+    off_mask.enabled.fill(false);
+    off_mask.threshold = 0.50f;
+    off_mask.smooth_alpha = 0.0f;
+    EmotionTrigger t_off(off_mask);
+    auto s_off = t_off.update(happy, box, 1000);
+    CHECK(!s_off.visible);
+    CHECK(s_off.emotion_index == 5 && s_off.emotion == "Neutral" && s_off.emoji == "😐");
+    CHECK(s_off.confidence == 0.0f);
+}
 
-    // NeutralCalibrator clamps duration_ms to [200, 60000]
+// NeutralCalibrator clamps duration_ms to [200, 60000]
+void test_longest_calibration() {
+    const EmotionPrediction resting_angry = make_resting_angry_pred();
     NeutralCalibrator cal_cap(std::numeric_limits<int64_t>::max(), 2.5f);
     cal_cap.start(1000);
     for (int k = 0; k < 4; ++k) {
@@ -621,8 +630,10 @@ void test_hidden_state_sync_clamps_saturation_and_escaping() {
     CHECK(!cal_cap.feed_sample(resting_angry, 60999)); // 59999ms < 60000ms
     CHECK(cal_cap.feed_sample(resting_angry, 61000));  // 60000ms >= 60000ms -> completes!
     CHECK(cal_cap.is_calibrated());
+}
 
-    // emotion_state_to_json escapes quotes, backslashes, newlines, and control bytes
+// emotion_state_to_json escapes quotes, backslashes, newlines, and control bytes
+void test_emotion_json_escapes() {
     EmotionState esc_st{};
     esc_st.emotion = "Bad\"Name\\Here\n\t\x05";
     esc_st.emoji = "😄\r";
@@ -631,14 +642,7 @@ void test_hidden_state_sync_clamps_saturation_and_escaping() {
     CHECK(ej.find("\"emoji\":\"😄\\r\"") != std::string::npos);
 }
 
-void test_calibrator_live_recalibration_and_int64_spans() {
-    // 13. NeutralCalibrator live recalibration, constructor clamps, and wide int64 UBSan timestamp spans
-    constexpr int64_t kI64Min = std::numeric_limits<int64_t>::min();
-    constexpr int64_t kI64Max = std::numeric_limits<int64_t>::max();
-    const EmotionPrediction happy = make_happy_pred();
-    const EmotionPrediction neutral = make_neutral_pred();
-    const NormalizedBox box = make_default_box();
-
+void test_recalibration() {
     NeutralCalibrator live_cal(300, 2.5f);
     EmotionPrediction base_a{};
     base_a.logits = {3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
@@ -665,8 +669,10 @@ void test_calibrator_live_recalibration_and_int64_spans() {
     CHECK(std::abs(live_cal.baseline()[6] - 4.0f) < 1e-4f);
     auto post_recal = live_cal.apply(base_b);
     CHECK(post_recal.top_index == 5 && post_recal.probs[5] > 0.55f);
+}
 
-    // Constructor clamps: duration_ms clamped >= 200; neutral_bias clamped to [0.0, 6.0]
+// Constructor clamps: duration_ms clamped >= 200; neutral_bias clamped to [0.0, 6.0]
+void test_calibrator_limits() {
     NeutralCalibrator cal_min_dur(0, -5.0f);
     cal_min_dur.start(1000);
     EmotionPrediction zero_logits{};
@@ -687,8 +693,14 @@ void test_calibrator_live_recalibration_and_int64_spans() {
     auto max_bias_out = cal_max_bias.apply(zero_logits);
     const float expected_max_p = std::exp(6.0f) / (std::exp(6.0f) + 7.0f);
     CHECK(std::abs(max_bias_out.probs[5] - expected_max_p) < 1e-4f);
+}
 
-    // Wide signed int64 timestamp spans (no signed subtraction UB under UBSan)
+// Wide signed int64 timestamp spans (no signed subtraction UB under UBSan)
+void test_calibrator_wide_timestamps() {
+    constexpr int64_t kI64Min = std::numeric_limits<int64_t>::min();
+    constexpr int64_t kI64Max = std::numeric_limits<int64_t>::max();
+    EmotionPrediction zero_logits{};
+
     NeutralCalibrator cal_span(200, 2.5f);
     cal_span.start(kI64Min);
     for (int k = 0; k < 4; ++k) {
@@ -703,48 +715,61 @@ void test_calibrator_live_recalibration_and_int64_spans() {
         CHECK(!cal_back.feed_sample(zero_logits, kI64Min + k));
     }
     CHECK(cal_back.is_calibrating() && !cal_back.is_calibrated() && cal_back.sample_count() == 0);
+}
 
-    // Pre-start timestamps rejected on initial calibration and live recalibration
-    {
-        NeutralCalibrator cal_pre(300, 2.5f);
-        cal_pre.start(2000);
-        EmotionPrediction skewed{};
-        skewed.logits = {250.0f, -250.0f, 125.0f, -125.0f, 80.0f, -80.0f, 40.0f, -40.0f};
-        for (int64_t pre_ts : {int64_t{-1000}, int64_t{0}, int64_t{1500}, int64_t{1999}}) {
-            CHECK(!cal_pre.feed_sample(skewed, pre_ts));
-            CHECK(cal_pre.sample_count() == 0);
-            CHECK(cal_pre.is_calibrating() && !cal_pre.is_calibrated());
-            for (float b : cal_pre.baseline()) {
-                CHECK(b == 0.0f);
-            }
-        }
-        for (int k = 0; k < 4; ++k) {
-            CHECK(!cal_pre.feed_sample(base_a, 2000 + k * 50));
-        }
-        CHECK(cal_pre.feed_sample(base_a, 2300));
-        CHECK(cal_pre.is_calibrated() && cal_pre.sample_count() == 5);
-        for (int i = 0; i < kNumEmotions; ++i) {
-            CHECK(std::abs(cal_pre.baseline()[i] - base_a.logits[i]) < 1e-5f);
-        }
+// Pre-start timestamps rejected on initial calibration and live recalibration
+void test_calibrator_early_samples() {
+    EmotionPrediction base_a{};
+    base_a.logits = {3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    EmotionPrediction base_b{};
+    base_b.logits = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 4.0f, 0.0f};
 
-        cal_pre.start(4000);
-        CHECK(!cal_pre.feed_sample(skewed, 3999));
-        CHECK(!cal_pre.feed_sample(skewed, 3000));
+    NeutralCalibrator cal_pre(300, 2.5f);
+    cal_pre.start(2000);
+    EmotionPrediction skewed{};
+    skewed.logits = {250.0f, -250.0f, 125.0f, -125.0f, 80.0f, -80.0f, 40.0f, -40.0f};
+    for (int64_t pre_ts : {int64_t{-1000}, int64_t{0}, int64_t{1500}, int64_t{1999}}) {
+        CHECK(!cal_pre.feed_sample(skewed, pre_ts));
         CHECK(cal_pre.sample_count() == 0);
-        for (int i = 0; i < kNumEmotions; ++i) {
-            CHECK(std::abs(cal_pre.baseline()[i] - base_a.logits[i]) < 1e-5f);
-        }
-        for (int k = 0; k < 4; ++k) {
-            CHECK(!cal_pre.feed_sample(base_b, 4000 + k * 50));
-        }
-        CHECK(cal_pre.feed_sample(base_b, 4300));
-        CHECK(cal_pre.sample_count() == 5);
-        for (int i = 0; i < kNumEmotions; ++i) {
-            CHECK(std::abs(cal_pre.baseline()[i] - base_b.logits[i]) < 1e-5f);
+        CHECK(cal_pre.is_calibrating() && !cal_pre.is_calibrated());
+        for (float b : cal_pre.baseline()) {
+            CHECK(b == 0.0f);
         }
     }
+    for (int k = 0; k < 4; ++k) {
+        CHECK(!cal_pre.feed_sample(base_a, 2000 + k * 50));
+    }
+    CHECK(cal_pre.feed_sample(base_a, 2300));
+    CHECK(cal_pre.is_calibrated() && cal_pre.sample_count() == 5);
+    for (int i = 0; i < kNumEmotions; ++i) {
+        CHECK(std::abs(cal_pre.baseline()[i] - base_a.logits[i]) < 1e-5f);
+    }
 
-    // EmotionTrigger wide int64 spans
+    cal_pre.start(4000);
+    CHECK(!cal_pre.feed_sample(skewed, 3999));
+    CHECK(!cal_pre.feed_sample(skewed, 3000));
+    CHECK(cal_pre.sample_count() == 0);
+    for (int i = 0; i < kNumEmotions; ++i) {
+        CHECK(std::abs(cal_pre.baseline()[i] - base_a.logits[i]) < 1e-5f);
+    }
+    for (int k = 0; k < 4; ++k) {
+        CHECK(!cal_pre.feed_sample(base_b, 4000 + k * 50));
+    }
+    CHECK(cal_pre.feed_sample(base_b, 4300));
+    CHECK(cal_pre.sample_count() == 5);
+    for (int i = 0; i < kNumEmotions; ++i) {
+        CHECK(std::abs(cal_pre.baseline()[i] - base_b.logits[i]) < 1e-5f);
+    }
+}
+
+// EmotionTrigger wide int64 spans
+void test_trigger_wide_timestamps() {
+    constexpr int64_t kI64Min = std::numeric_limits<int64_t>::min();
+    constexpr int64_t kI64Max = std::numeric_limits<int64_t>::max();
+    const EmotionPrediction happy = make_happy_pred();
+    const EmotionPrediction neutral = make_neutral_pred();
+    const NormalizedBox box = make_default_box();
+
     TriggerConfig span_cfg;
     span_cfg.threshold = 0.70f;
     span_cfg.hold_ms = 500;
@@ -834,154 +859,150 @@ void test_no_face_va_clearing_clear_active_and_getters() {
     CHECK(s_fresh.seq == seq_before + 2);
 }
 
-void test_config_clamps_include_neutral_zero_bounds_and_roi_extremes() {
-    // 15. TriggerConfig clamps, Neutral enabled (--include-neutral),
-    //     hold_ms==0 / hysteresis==0 exact boundaries, and compute_emotion_roi 1x1 / inverted / +/-3e38f
+// TriggerConfig constructor clamps (low, high, proportional hysteresis cap, NaN/Inf defaults)
+void test_trigger_limits() {
     const float kNaN = std::numeric_limits<float>::quiet_NaN();
     const float kInf = std::numeric_limits<float>::infinity();
+    TriggerConfig lo;
+    lo.threshold = -1.0f;
+    lo.hysteresis = -0.5f;
+    lo.smooth_alpha = -0.2f;
+    lo.hold_ms = -500;
+    EmotionTrigger t_lo(lo);
+    CHECK(std::abs(t_lo.config().threshold - 0.01f) < 1e-6f);
+    CHECK(t_lo.config().hysteresis == 0.0f);
+    CHECK(t_lo.config().smooth_alpha == 0.0f);
+    CHECK(t_lo.config().hold_ms == 0);
+
+    TriggerConfig hi;
+    hi.threshold = 5.0f;
+    hi.hysteresis = 5.0f;
+    hi.smooth_alpha = 5.0f;
+    hi.hold_ms = 9999999;
+    EmotionTrigger t_hi(hi);
+    CHECK(std::abs(t_hi.config().threshold - 0.99f) < 1e-6f);
+    CHECK(std::abs(t_hi.config().hysteresis - (0.99f * 0.9f)) < 1e-5f);
+    CHECK(std::abs(t_hi.config().smooth_alpha - 0.95f) < 1e-6f);
+    CHECK(t_hi.config().hold_ms == 600000);
+
+    TriggerConfig bad;
+    bad.threshold = kNaN;
+    bad.hysteresis = kNaN;
+    bad.smooth_alpha = kInf;
+    EmotionTrigger t_bad(bad);
+    CHECK(std::abs(t_bad.config().threshold - 0.65f) < 1e-6f);
+    CHECK(std::abs(t_bad.config().hysteresis - 0.10f) < 1e-6f);
+    CHECK(std::abs(t_bad.config().smooth_alpha - 0.45f) < 1e-6f);
+}
+
+// Neutral enabled (--include-neutral) triggers, holds, and releases cleanly
+void test_neutral_enabled() {
     const NormalizedBox box = make_default_box();
+    TriggerConfig neu_cfg;
+    neu_cfg.enabled[5] = true;
+    neu_cfg.threshold = 0.70f;
+    neu_cfg.hysteresis = 0.10f;
+    neu_cfg.smooth_alpha = 0.0f;
+    neu_cfg.hold_ms = 600;
+    EmotionTrigger t_neu(neu_cfg);
 
-    // (a) TriggerConfig constructor clamps (low, high, proportional hysteresis cap, NaN/Inf defaults)
-    {
-        TriggerConfig lo;
-        lo.threshold = -1.0f;
-        lo.hysteresis = -0.5f;
-        lo.smooth_alpha = -0.2f;
-        lo.hold_ms = -500;
-        EmotionTrigger t_lo(lo);
-        CHECK(std::abs(t_lo.config().threshold - 0.01f) < 1e-6f);
-        CHECK(t_lo.config().hysteresis == 0.0f);
-        CHECK(t_lo.config().smooth_alpha == 0.0f);
-        CHECK(t_lo.config().hold_ms == 0);
+    EmotionPrediction p_neu{};
+    p_neu.probs[5] = 0.85f;
+    auto sn1 = t_neu.update(p_neu, box, 1000);
+    CHECK(sn1.visible && sn1.emotion_index == 5 && sn1.emotion == "Neutral" && sn1.emoji == "😐");
+    CHECK(std::abs(sn1.confidence - 0.85f) < 1e-5f);
 
-        TriggerConfig hi;
-        hi.threshold = 5.0f;
-        hi.hysteresis = 5.0f;
-        hi.smooth_alpha = 5.0f;
-        hi.hold_ms = 9999999;
-        EmotionTrigger t_hi(hi);
-        CHECK(std::abs(t_hi.config().threshold - 0.99f) < 1e-6f);
-        CHECK(std::abs(t_hi.config().hysteresis - (0.99f * 0.9f)) < 1e-5f);
-        CHECK(std::abs(t_hi.config().smooth_alpha - 0.95f) < 1e-6f);
-        CHECK(t_hi.config().hold_ms == 600000);
+    EmotionPrediction p_neu_mid{};
+    p_neu_mid.probs[5] = 0.65f;
+    auto sn2 = t_neu.update(p_neu_mid, box, 1200);
+    CHECK(sn2.visible && sn2.emotion_index == 5 && std::abs(sn2.confidence - 0.65f) < 1e-5f);
 
-        TriggerConfig bad;
-        bad.threshold = kNaN;
-        bad.hysteresis = kNaN;
-        bad.smooth_alpha = kInf;
-        EmotionTrigger t_bad(bad);
-        CHECK(std::abs(t_bad.config().threshold - 0.65f) < 1e-6f);
-        CHECK(std::abs(t_bad.config().hysteresis - 0.10f) < 1e-6f);
-        CHECK(std::abs(t_bad.config().smooth_alpha - 0.45f) < 1e-6f);
-    }
+    EmotionPrediction p_low{};
+    p_low.probs[5] = 0.20f;
+    auto sn3 = t_neu.update(p_low, box, 2200);
+    CHECK(!sn3.visible);
+}
 
-    // (b) Neutral enabled (--include-neutral) triggers, holds, and releases cleanly
-    {
-        TriggerConfig neu_cfg;
-        neu_cfg.enabled[5] = true;
-        neu_cfg.threshold = 0.70f;
-        neu_cfg.hysteresis = 0.10f;
-        neu_cfg.smooth_alpha = 0.0f;
-        neu_cfg.hold_ms = 600;
-        EmotionTrigger t_neu(neu_cfg);
+// hold_ms == 0 and hysteresis == 0 exact boundaries
+void test_no_hold_and_no_hysteresis() {
+    const NormalizedBox box = make_default_box();
+    TriggerConfig zcfg;
+    zcfg.threshold = 0.70f;
+    zcfg.hysteresis = 0.0f;
+    zcfg.smooth_alpha = 0.0f;
+    zcfg.hold_ms = 0;
+    EmotionTrigger tz(zcfg);
 
-        EmotionPrediction p_neu{};
-        p_neu.probs[5] = 0.85f;
-        auto sn1 = t_neu.update(p_neu, box, 1000);
-        CHECK(sn1.visible && sn1.emotion_index == 5 && sn1.emotion == "Neutral" && sn1.emoji == "😐");
-        CHECK(std::abs(sn1.confidence - 0.85f) < 1e-5f);
+    EmotionPrediction p_just_below{};
+    p_just_below.probs[4] = 0.6999f;
+    CHECK(!tz.update(p_just_below, box, 1000).visible);
 
-        EmotionPrediction p_neu_mid{};
-        p_neu_mid.probs[5] = 0.65f;
-        auto sn2 = t_neu.update(p_neu_mid, box, 1200);
-        CHECK(sn2.visible && sn2.emotion_index == 5 && std::abs(sn2.confidence - 0.65f) < 1e-5f);
+    EmotionPrediction p_exact{};
+    p_exact.probs[4] = 0.70f;
+    auto z_on = tz.update(p_exact, box, 1010);
+    CHECK(z_on.visible && z_on.emotion == "Happiness");
 
-        EmotionPrediction p_low{};
-        p_low.probs[5] = 0.20f;
-        auto sn3 = t_neu.update(p_low, box, 2200);
-        CHECK(!sn3.visible);
-    }
+    auto z_off = tz.update(p_just_below, box, 1011);
+    CHECK(!z_off.visible);
 
-    // (c) hold_ms == 0 and hysteresis == 0 exact boundaries
-    {
-        TriggerConfig zcfg;
-        zcfg.threshold = 0.70f;
-        zcfg.hysteresis = 0.0f;
-        zcfg.smooth_alpha = 0.0f;
-        zcfg.hold_ms = 0;
-        EmotionTrigger tz(zcfg);
+    CHECK(tz.update(p_exact, box, 1020).visible);
+    CHECK(!tz.update_no_face(1020).visible);
 
-        EmotionPrediction p_just_below{};
-        p_just_below.probs[4] = 0.6999f;
-        CHECK(!tz.update(p_just_below, box, 1000).visible);
+    TriggerConfig h500_cfg = zcfg;
+    h500_cfg.hold_ms = 500;
+    EmotionTrigger th500(h500_cfg);
+    CHECK(th500.update(p_exact, box, 2000).visible);
+    CHECK(th500.update(p_just_below, box, 2499).visible);
+    CHECK(!th500.update(p_just_below, box, 2500).visible);
 
-        EmotionPrediction p_exact{};
-        p_exact.probs[4] = 0.70f;
-        auto z_on = tz.update(p_exact, box, 1010);
-        CHECK(z_on.visible && z_on.emotion == "Happiness");
+    TriggerConfig h0_hyst = zcfg;
+    h0_hyst.hysteresis = 0.10f;
+    EmotionTrigger th0(h0_hyst);
+    CHECK(th0.update(p_exact, box, 3000).visible);
+    EmotionPrediction p_rel_exact{};
+    p_rel_exact.probs[4] = 0.60f;
+    CHECK(th0.update(p_rel_exact, box, 3010).visible);
+    EmotionPrediction p_rel_below{};
+    p_rel_below.probs[4] = 0.599f;
+    CHECK(!th0.update(p_rel_below, box, 3020).visible);
+}
 
-        auto z_off = tz.update(p_just_below, box, 1011);
-        CHECK(!z_off.visible);
+// compute_emotion_roi: 1x1 frame, inverted boxes, and +/-3e38f extreme coordinates
+void test_roi_extremes() {
+    PixelRoi roi;
 
-        CHECK(tz.update(p_exact, box, 1020).visible);
-        CHECK(!tz.update_no_face(1020).visible);
-
-        TriggerConfig h500_cfg = zcfg;
-        h500_cfg.hold_ms = 500;
-        EmotionTrigger th500(h500_cfg);
-        CHECK(th500.update(p_exact, box, 2000).visible);
-        CHECK(th500.update(p_just_below, box, 2499).visible);
-        CHECK(!th500.update(p_just_below, box, 2500).visible);
-
-        TriggerConfig h0_hyst = zcfg;
-        h0_hyst.hysteresis = 0.10f;
-        EmotionTrigger th0(h0_hyst);
-        CHECK(th0.update(p_exact, box, 3000).visible);
-        EmotionPrediction p_rel_exact{};
-        p_rel_exact.probs[4] = 0.60f;
-        CHECK(th0.update(p_rel_exact, box, 3010).visible);
-        EmotionPrediction p_rel_below{};
-        p_rel_below.probs[4] = 0.599f;
-        CHECK(!th0.update(p_rel_below, box, 3020).visible);
-    }
-
-    // (d) compute_emotion_roi: 1x1 frame, inverted boxes, and +/-3e38f extreme coordinates
-    {
-        PixelRoi roi;
-
-        for (bool is_scrfd : {false, true}) {
-            for (const FaceBox& fb : {
-                     FaceBox{0.0f, 0.0f, 1.0f, 1.0f, 0.9f, false, {}},
-                     FaceBox{-50.0f, -50.0f, 50.0f, 50.0f, 0.9f, false, {}},
-                     FaceBox{10.0f, 10.0f, 20.0f, 20.0f, 0.9f, false, {}},
-                 }) {
-                roi = compute_emotion_roi(fb, is_scrfd, 1, 1);
-                CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 1 && roi.y2 == 1);
-            }
+    for (bool is_scrfd : {false, true}) {
+        for (const FaceBox& fb : {
+                 FaceBox{0.0f, 0.0f, 1.0f, 1.0f, 0.9f, false, {}},
+                 FaceBox{-50.0f, -50.0f, 50.0f, 50.0f, 0.9f, false, {}},
+                 FaceBox{10.0f, 10.0f, 20.0f, 20.0f, 0.9f, false, {}},
+             }) {
+            roi = compute_emotion_roi(fb, is_scrfd, 1, 1);
+            CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 1 && roi.y2 == 1);
         }
+    }
 
-        for (bool is_scrfd : {false, true}) {
-            for (const FaceBox& inv : {
-                     FaceBox{300.0f, 300.0f, 100.0f, 100.0f, 0.9f, false, {}},
-                     FaceBox{640.0f, 480.0f, 0.0f, 0.0f, 0.9f, false, {}},
-                 }) {
-                roi = compute_emotion_roi(inv, is_scrfd, 640, 480);
-                CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
-                CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
-            }
+    for (bool is_scrfd : {false, true}) {
+        for (const FaceBox& inv : {
+                 FaceBox{300.0f, 300.0f, 100.0f, 100.0f, 0.9f, false, {}},
+                 FaceBox{640.0f, 480.0f, 0.0f, 0.0f, 0.9f, false, {}},
+             }) {
+            roi = compute_emotion_roi(inv, is_scrfd, 640, 480);
+            CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
+            CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
         }
+    }
 
-        for (bool is_scrfd : {false, true}) {
-            for (const FaceBox& huge : {
-                     FaceBox{-3e38f, -3e38f, 3e38f, 3e38f, 0.9f, false, {}},
-                     FaceBox{3e38f, 3e38f, 3e38f, 3e38f, 0.9f, false, {}},
-                     FaceBox{-3e38f, -3e38f, -3e38f, -3e38f, 0.9f, false, {}},
-                     FaceBox{3e38f, -3e38f, -3e38f, 3e38f, 0.9f, false, {}},
-                 }) {
-                roi = compute_emotion_roi(huge, is_scrfd, 640, 480);
-                CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
-                CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
-            }
+    for (bool is_scrfd : {false, true}) {
+        for (const FaceBox& huge : {
+                 FaceBox{-3e38f, -3e38f, 3e38f, 3e38f, 0.9f, false, {}},
+                 FaceBox{3e38f, 3e38f, 3e38f, 3e38f, 0.9f, false, {}},
+                 FaceBox{-3e38f, -3e38f, -3e38f, -3e38f, 0.9f, false, {}},
+                 FaceBox{3e38f, -3e38f, -3e38f, 3e38f, 0.9f, false, {}},
+             }) {
+            roi = compute_emotion_roi(huge, is_scrfd, 640, 480);
+            CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
+            CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
         }
     }
 }
@@ -1054,195 +1075,192 @@ void test_monotonic_hold_and_overflow_safe_roi() {
     }
 }
 
-void test_calibrator_overflow_va_sanitization_ties_and_isolation() {
-    // 17. Calibrator float32 overflow clamping, NaN-fallback/VA sanitization, tie-breaking,
-    //     0.01f release_thres floor, and cross-emotion hysteresis isolation
+// +/-3e38f float32 overflow clamping to FLT_MAX / lowest() in NeutralCalibrator::apply()
+void test_calibrator_huge_logits() {
+    NeutralCalibrator ov_cal(200, 2.5f);
+    ov_cal.start(1000);
+    EmotionPrediction base_ov{};
+    base_ov.logits.fill(0.0f);
+    base_ov.logits[0] = -3.0e38f;
+    base_ov.logits[1] = +3.0e38f;
+    for (int k = 0; k < 4; ++k) {
+        CHECK(!ov_cal.feed_sample(base_ov, 1000 + k * 40));
+    }
+    CHECK(ov_cal.feed_sample(base_ov, 1250));
+    CHECK(ov_cal.is_calibrated());
+
+    EmotionPrediction extreme_pred{};
+    extreme_pred.logits.fill(0.0f);
+    extreme_pred.logits[0] = +3.0e38f; // +3e38 - (-3e38) = +6e38 -> FLT_MAX
+    extreme_pred.logits[1] = -3.0e38f; // -3e38 - (+3e38) = -6e38 -> lowest()
+    const auto ov_out = ov_cal.apply(extreme_pred);
+    CHECK(ov_out.logits[0] == std::numeric_limits<float>::max());
+    CHECK(ov_out.logits[1] == std::numeric_limits<float>::lowest());
+    float psum = 0.0f;
+    for (int i = 0; i < kNumEmotions; ++i) {
+        CHECK(std::isfinite(ov_out.logits[i]));
+        CHECK(std::isfinite(ov_out.probs[i]) && ov_out.probs[i] >= 0.0f);
+        psum += ov_out.probs[i];
+    }
+    CHECK(std::abs(psum - 1.0f) < 1e-4f);
+    CHECK(ov_out.top_index == 0);
+    CHECK(std::abs(ov_out.probs[0] - 1.0f) < 1e-5f);
+}
+
+// NaN-fallback top_index/probs/VA sanitization and normal calibrated-path VA sanitization
+void test_calibrator_bad_output() {
     const float kNaN = std::numeric_limits<float>::quiet_NaN();
     const float kInf = std::numeric_limits<float>::infinity();
+    NeutralCalibrator va_cal(200, 2.5f);
+    va_cal.start(1000);
+    EmotionPrediction zero_p{};
+    for (int k = 0; k < 4; ++k) {
+        CHECK(!va_cal.feed_sample(zero_p, 1000 + k * 40));
+    }
+    CHECK(va_cal.feed_sample(zero_p, 1250));
+
+    EmotionPrediction fb_mixed{};
+    fb_mixed.logits = {kNaN, 1.0f, kInf, -kInf, 0.0f, 0.0f, 0.0f, 0.0f};
+    fb_mixed.probs = {kNaN, 0.10f, -0.50f, 1.50f, 0.70f, 0.20f, kInf, 0.0f};
+    fb_mixed.top_index = 99;
+    fb_mixed.top_confidence = kNaN;
+    fb_mixed.has_va = true;
+    fb_mixed.valence = kNaN;
+    fb_mixed.arousal = -kInf;
+    const auto safe_mixed = va_cal.apply(fb_mixed);
+    CHECK(safe_mixed.probs[0] == 0.0f && safe_mixed.probs[2] == 0.0f &&
+          safe_mixed.probs[3] == 1.0f && safe_mixed.probs[6] == 0.0f);
+    CHECK(safe_mixed.top_index == 3);
+    CHECK(safe_mixed.top_confidence == 1.0f);
+    CHECK(safe_mixed.valence == 0.0f && safe_mixed.arousal == 0.0f);
+    for (int i = 0; i < kNumEmotions; ++i) {
+        CHECK(std::isfinite(safe_mixed.logits[i]));
+        CHECK(std::isfinite(safe_mixed.probs[i]));
+    }
+
+    EmotionPrediction fb_zero{};
+    fb_zero.logits[2] = kInf;
+    fb_zero.probs = {kNaN, -1.0f, 0.0f, kInf, -kInf, 0.0f, -0.1f, 0.0f};
+    fb_zero.top_index = 0;
+    fb_zero.top_confidence = 0.95f;
+    const auto safe_zero = va_cal.apply(fb_zero);
+    CHECK(safe_zero.top_index == 5);
+    CHECK(safe_zero.top_confidence == 0.0f);
+
+    EmotionPrediction fb_tie{};
+    fb_tie.logits[0] = kNaN;
+    fb_tie.probs = {0.0f, 0.55f, 0.0f, 0.55f, 0.55f, 0.0f, 0.0f, 0.0f};
+    fb_tie.top_index = 4;
+    fb_tie.top_confidence = 0.1f;
+    const auto safe_tie = va_cal.apply(fb_tie);
+    CHECK(safe_tie.top_index == 1);
+    CHECK(std::abs(safe_tie.top_confidence - 0.55f) < 1e-6f);
+
+    EmotionPrediction cal_va_bad{};
+    cal_va_bad.logits.fill(0.0f);
+    cal_va_bad.has_va = true;
+    cal_va_bad.valence = kNaN;
+    cal_va_bad.arousal = kInf;
+    const auto out_va_bad = va_cal.apply(cal_va_bad);
+    CHECK(out_va_bad.valence == 0.0f && !std::signbit(out_va_bad.valence));
+    CHECK(out_va_bad.arousal == 0.0f && !std::signbit(out_va_bad.arousal));
+
+    EmotionPrediction cal_va_neg0{};
+    cal_va_neg0.logits.fill(0.0f);
+    cal_va_neg0.has_va = true;
+    cal_va_neg0.valence = -kInf;
+    cal_va_neg0.arousal = -0.0f;
+    const auto out_va_neg0 = va_cal.apply(cal_va_neg0);
+    CHECK(out_va_neg0.valence == 0.0f && !std::signbit(out_va_neg0.valence));
+    CHECK(out_va_neg0.arousal == 0.0f && !std::signbit(out_va_neg0.arousal));
+
+    EmotionPrediction cal_va_good{};
+    cal_va_good.logits.fill(0.0f);
+    cal_va_good.has_va = true;
+    cal_va_good.valence = 0.62f;
+    cal_va_good.arousal = -0.35f;
+    const auto out_va_good = va_cal.apply(cal_va_good);
+    CHECK(std::abs(out_va_good.valence - 0.62f) < 1e-6f);
+    CHECK(std::abs(out_va_good.arousal - (-0.35f)) < 1e-6f);
+}
+
+// Equal-prob tie-breaking (lowest enabled index wins)
+void test_equal_probabilities() {
+    const NormalizedBox box = make_default_box();
+    TriggerConfig tie_cfg;
+    tie_cfg.threshold = 0.70f;
+    tie_cfg.hysteresis = 0.0f;
+    tie_cfg.smooth_alpha = 0.0f;
+    tie_cfg.hold_ms = 0;
+    EmotionTrigger tie_trig(tie_cfg);
+
+    EmotionPrediction tie_0_4{};
+    tie_0_4.probs[0] = 0.80f; // Anger
+    tie_0_4.probs[4] = 0.80f; // Happiness
+    const auto st_04 = tie_trig.update(tie_0_4, box, 1000);
+    CHECK(st_04.visible && st_04.emotion_index == 0 && st_04.emotion == "Anger");
+
+    EmotionPrediction tie_4_7{};
+    tie_4_7.probs[4] = 0.80f; // Happiness
+    tie_4_7.probs[7] = 0.80f; // Surprise
+    const auto st_47 = tie_trig.update(tie_4_7, box, 1050);
+    CHECK(st_47.visible && st_47.emotion_index == 4 && st_47.emotion == "Happiness");
+
+    NeutralCalibrator tie_cal(200, 0.0f);
+    tie_cal.start(1000);
+    EmotionPrediction uniform{};
+    for (int k = 0; k < 4; ++k) {
+        CHECK(!tie_cal.feed_sample(uniform, 1000 + k * 40));
+    }
+    CHECK(tie_cal.feed_sample(uniform, 1250));
+    const auto tie_cal_out = tie_cal.apply(uniform);
+    CHECK(tie_cal_out.top_index == 0);
+}
+
+// 0.01f release_thres floor (threshold=0.01, hysteresis=0.009 -> raw diff 0.001 floored to 0.01)
+void test_smallest_release_threshold() {
+    const NormalizedBox box = make_default_box();
+    TriggerConfig floor_cfg;
+    floor_cfg.threshold = 0.01f;
+    floor_cfg.hysteresis = 0.009f;
+    floor_cfg.smooth_alpha = 0.0f;
+    floor_cfg.hold_ms = 0;
+    EmotionTrigger floor_trig(floor_cfg);
+
+    EmotionPrediction p_trig{};
+    p_trig.probs[4] = 0.02f;
+    CHECK(floor_trig.update(p_trig, box, 1000).visible);
+
+    EmotionPrediction p_at_floor{};
+    p_at_floor.probs[4] = 0.01f;
+    CHECK(floor_trig.update(p_at_floor, box, 1033).visible);
+
+    EmotionPrediction p_below_floor{};
+    p_below_floor.probs[4] = 0.005f;
+    CHECK(!floor_trig.update(p_below_floor, box, 1066).visible);
+}
+
+// Cross-emotion hysteresis isolation
+void test_hysteresis_per_emotion() {
     const EmotionPrediction happy = make_happy_pred();
     const NormalizedBox box = make_default_box();
+    TriggerConfig iso_cfg;
+    iso_cfg.threshold = 0.70f;
+    iso_cfg.hysteresis = 0.10f; // release_thres = 0.60
+    iso_cfg.smooth_alpha = 0.0f;
+    iso_cfg.hold_ms = 0;
+    EmotionTrigger iso_trig(iso_cfg);
 
-    // (a) +/-3e38f float32 overflow clamping to FLT_MAX / lowest() in NeutralCalibrator::apply()
-    {
-        NeutralCalibrator ov_cal(200, 2.5f);
-        ov_cal.start(1000);
-        EmotionPrediction base_ov{};
-        base_ov.logits.fill(0.0f);
-        base_ov.logits[0] = -3.0e38f;
-        base_ov.logits[1] = +3.0e38f;
-        for (int k = 0; k < 4; ++k) {
-            CHECK(!ov_cal.feed_sample(base_ov, 1000 + k * 40));
-        }
-        CHECK(ov_cal.feed_sample(base_ov, 1250));
-        CHECK(ov_cal.is_calibrated());
+    auto st_h = iso_trig.update(happy, box, 1000);
+    CHECK(st_h.visible && st_h.emotion_index == 4 && st_h.emotion == "Happiness");
 
-        EmotionPrediction extreme_pred{};
-        extreme_pred.logits.fill(0.0f);
-        extreme_pred.logits[0] = +3.0e38f; // +3e38 - (-3e38) = +6e38 -> FLT_MAX
-        extreme_pred.logits[1] = -3.0e38f; // -3e38 - (+3e38) = -6e38 -> lowest()
-        const auto ov_out = ov_cal.apply(extreme_pred);
-        CHECK(ov_out.logits[0] == std::numeric_limits<float>::max());
-        CHECK(ov_out.logits[1] == std::numeric_limits<float>::lowest());
-        float psum = 0.0f;
-        for (int i = 0; i < kNumEmotions; ++i) {
-            CHECK(std::isfinite(ov_out.logits[i]));
-            CHECK(std::isfinite(ov_out.probs[i]) && ov_out.probs[i] >= 0.0f);
-            psum += ov_out.probs[i];
-        }
-        CHECK(std::abs(psum - 1.0f) < 1e-4f);
-        CHECK(ov_out.top_index == 0);
-        CHECK(std::abs(ov_out.probs[0] - 1.0f) < 1e-5f);
-    }
-
-    // (b) NaN-fallback top_index/probs/VA sanitization and normal calibrated-path VA sanitization
-    {
-        NeutralCalibrator va_cal(200, 2.5f);
-        va_cal.start(1000);
-        EmotionPrediction zero_p{};
-        for (int k = 0; k < 4; ++k) {
-            CHECK(!va_cal.feed_sample(zero_p, 1000 + k * 40));
-        }
-        CHECK(va_cal.feed_sample(zero_p, 1250));
-
-        EmotionPrediction fb_mixed{};
-        fb_mixed.logits = {kNaN, 1.0f, kInf, -kInf, 0.0f, 0.0f, 0.0f, 0.0f};
-        fb_mixed.probs = {kNaN, 0.10f, -0.50f, 1.50f, 0.70f, 0.20f, kInf, 0.0f};
-        fb_mixed.top_index = 99;
-        fb_mixed.top_confidence = kNaN;
-        fb_mixed.has_va = true;
-        fb_mixed.valence = kNaN;
-        fb_mixed.arousal = -kInf;
-        const auto safe_mixed = va_cal.apply(fb_mixed);
-        CHECK(safe_mixed.probs[0] == 0.0f && safe_mixed.probs[2] == 0.0f &&
-              safe_mixed.probs[3] == 1.0f && safe_mixed.probs[6] == 0.0f);
-        CHECK(safe_mixed.top_index == 3);
-        CHECK(safe_mixed.top_confidence == 1.0f);
-        CHECK(safe_mixed.valence == 0.0f && safe_mixed.arousal == 0.0f);
-        for (int i = 0; i < kNumEmotions; ++i) {
-            CHECK(std::isfinite(safe_mixed.logits[i]));
-            CHECK(std::isfinite(safe_mixed.probs[i]));
-        }
-
-        EmotionPrediction fb_zero{};
-        fb_zero.logits[2] = kInf;
-        fb_zero.probs = {kNaN, -1.0f, 0.0f, kInf, -kInf, 0.0f, -0.1f, 0.0f};
-        fb_zero.top_index = 0;
-        fb_zero.top_confidence = 0.95f;
-        const auto safe_zero = va_cal.apply(fb_zero);
-        CHECK(safe_zero.top_index == 5);
-        CHECK(safe_zero.top_confidence == 0.0f);
-
-        EmotionPrediction fb_tie{};
-        fb_tie.logits[0] = kNaN;
-        fb_tie.probs = {0.0f, 0.55f, 0.0f, 0.55f, 0.55f, 0.0f, 0.0f, 0.0f};
-        fb_tie.top_index = 4;
-        fb_tie.top_confidence = 0.1f;
-        const auto safe_tie = va_cal.apply(fb_tie);
-        CHECK(safe_tie.top_index == 1);
-        CHECK(std::abs(safe_tie.top_confidence - 0.55f) < 1e-6f);
-
-        EmotionPrediction cal_va_bad{};
-        cal_va_bad.logits.fill(0.0f);
-        cal_va_bad.has_va = true;
-        cal_va_bad.valence = kNaN;
-        cal_va_bad.arousal = kInf;
-        const auto out_va_bad = va_cal.apply(cal_va_bad);
-        CHECK(out_va_bad.valence == 0.0f && !std::signbit(out_va_bad.valence));
-        CHECK(out_va_bad.arousal == 0.0f && !std::signbit(out_va_bad.arousal));
-
-        EmotionPrediction cal_va_neg0{};
-        cal_va_neg0.logits.fill(0.0f);
-        cal_va_neg0.has_va = true;
-        cal_va_neg0.valence = -kInf;
-        cal_va_neg0.arousal = -0.0f;
-        const auto out_va_neg0 = va_cal.apply(cal_va_neg0);
-        CHECK(out_va_neg0.valence == 0.0f && !std::signbit(out_va_neg0.valence));
-        CHECK(out_va_neg0.arousal == 0.0f && !std::signbit(out_va_neg0.arousal));
-
-        EmotionPrediction cal_va_good{};
-        cal_va_good.logits.fill(0.0f);
-        cal_va_good.has_va = true;
-        cal_va_good.valence = 0.62f;
-        cal_va_good.arousal = -0.35f;
-        const auto out_va_good = va_cal.apply(cal_va_good);
-        CHECK(std::abs(out_va_good.valence - 0.62f) < 1e-6f);
-        CHECK(std::abs(out_va_good.arousal - (-0.35f)) < 1e-6f);
-    }
-
-    // (c) Equal-prob tie-breaking (lowest enabled index wins)
-    {
-        TriggerConfig tie_cfg;
-        tie_cfg.threshold = 0.70f;
-        tie_cfg.hysteresis = 0.0f;
-        tie_cfg.smooth_alpha = 0.0f;
-        tie_cfg.hold_ms = 0;
-        EmotionTrigger tie_trig(tie_cfg);
-
-        EmotionPrediction tie_0_4{};
-        tie_0_4.probs[0] = 0.80f; // Anger
-        tie_0_4.probs[4] = 0.80f; // Happiness
-        const auto st_04 = tie_trig.update(tie_0_4, box, 1000);
-        CHECK(st_04.visible && st_04.emotion_index == 0 && st_04.emotion == "Anger");
-
-        EmotionPrediction tie_4_7{};
-        tie_4_7.probs[4] = 0.80f; // Happiness
-        tie_4_7.probs[7] = 0.80f; // Surprise
-        const auto st_47 = tie_trig.update(tie_4_7, box, 1050);
-        CHECK(st_47.visible && st_47.emotion_index == 4 && st_47.emotion == "Happiness");
-
-        NeutralCalibrator tie_cal(200, 0.0f);
-        tie_cal.start(1000);
-        EmotionPrediction uniform{};
-        for (int k = 0; k < 4; ++k) {
-            CHECK(!tie_cal.feed_sample(uniform, 1000 + k * 40));
-        }
-        CHECK(tie_cal.feed_sample(uniform, 1250));
-        const auto tie_cal_out = tie_cal.apply(uniform);
-        CHECK(tie_cal_out.top_index == 0);
-    }
-
-    // (d) 0.01f release_thres floor (threshold=0.01, hysteresis=0.009 -> raw diff 0.001 floored to 0.01)
-    {
-        TriggerConfig floor_cfg;
-        floor_cfg.threshold = 0.01f;
-        floor_cfg.hysteresis = 0.009f;
-        floor_cfg.smooth_alpha = 0.0f;
-        floor_cfg.hold_ms = 0;
-        EmotionTrigger floor_trig(floor_cfg);
-
-        EmotionPrediction p_trig{};
-        p_trig.probs[4] = 0.02f;
-        CHECK(floor_trig.update(p_trig, box, 1000).visible);
-
-        EmotionPrediction p_at_floor{};
-        p_at_floor.probs[4] = 0.01f;
-        CHECK(floor_trig.update(p_at_floor, box, 1033).visible);
-
-        EmotionPrediction p_below_floor{};
-        p_below_floor.probs[4] = 0.005f;
-        CHECK(!floor_trig.update(p_below_floor, box, 1066).visible);
-    }
-
-    // (e) Cross-emotion hysteresis isolation
-    {
-        TriggerConfig iso_cfg;
-        iso_cfg.threshold = 0.70f;
-        iso_cfg.hysteresis = 0.10f; // release_thres = 0.60
-        iso_cfg.smooth_alpha = 0.0f;
-        iso_cfg.hold_ms = 0;
-        EmotionTrigger iso_trig(iso_cfg);
-
-        auto st_h = iso_trig.update(happy, box, 1000);
-        CHECK(st_h.visible && st_h.emotion_index == 4 && st_h.emotion == "Happiness");
-
-        EmotionPrediction cross{};
-        cross.probs[4] = 0.10f;
-        cross.probs[7] = 0.65f;
-        auto st_cross = iso_trig.update(cross, box, 1033);
-        CHECK(!st_cross.visible);
-        CHECK(st_cross.emotion_index == 7 && st_cross.emotion == "Surprise");
-        CHECK(std::abs(st_cross.confidence - 0.65f) < 1e-5f);
-    }
+    EmotionPrediction cross{};
+    cross.probs[4] = 0.10f;
+    cross.probs[7] = 0.65f;
+    auto st_cross = iso_trig.update(cross, box, 1033);
+    CHECK(!st_cross.visible);
+    CHECK(st_cross.emotion_index == 7 && st_cross.emotion == "Surprise");
+    CHECK(std::abs(st_cross.confidence - 0.65f) < 1e-5f);
 }
 
 void test_calibrator_pre_start_timestamp_rejection() {
@@ -1353,205 +1371,205 @@ void test_active_emotion_hysteresis_stickiness() {
     }
 }
 
-void test_monotonic_timestamp_watermark_and_hidden_rejection() {
-    // 20. Monotonic timestamp watermark in EmotionTrigger::update(), update_no_face(), and clear_active()
-    const EmotionPrediction happy = make_happy_pred();
+// Out-of-order update() & update_no_face() from visible state leave state, seq, timestamp, EMA, hold, and boxes untouched
+void test_late_updates_while_visible() {
     const EmotionPrediction neutral = make_neutral_pred();
+    TriggerConfig mcfg;
+    mcfg.threshold = 0.70f;
+    mcfg.hysteresis = 0.10f;
+    mcfg.smooth_alpha = 0.50f;
+    mcfg.hold_ms = 1000;
+    EmotionTrigger mt(mcfg);
+
+    const NormalizedBox box_a{true, 0.30f, 0.40f, 0.20f, 0.30f};
+    const NormalizedBox box_b{true, 0.75f, 0.65f, 0.18f, 0.22f};
+
+    EmotionPrediction p_happy{};
+    p_happy.probs[4] = 0.80f;
+    p_happy.has_va = true;
+    p_happy.valence = 0.60f;
+    p_happy.arousal = 0.40f;
+
+    EmotionPrediction p_surprise{};
+    p_surprise.probs[7] = 0.96f;
+    p_surprise.has_va = true;
+    p_surprise.valence = -0.50f;
+    p_surprise.arousal = 0.95f;
+
+    const auto st0 = mt.update(p_happy, box_a, 5000);
+    CHECK(st0.visible && st0.emotion == "Happiness" && st0.timestamp_ms == 5000 && st0.seq == 1);
+
+    check_state_identical(mt.update(p_surprise, box_b, 4999), st0);
+    check_state_identical(mt.update(neutral, box_b, 1000), st0);
+    check_state_identical(mt.update(p_surprise, box_b, 0), st0);
+    check_state_identical(mt.update(p_surprise, box_b, -5000), st0);
+    check_state_identical(mt.update(p_surprise, box_b, std::numeric_limits<int64_t>::min()), st0);
+
+    check_state_identical(mt.update_no_face(4999), st0);
+    check_state_identical(mt.update_no_face(1000), st0);
+    check_state_identical(mt.update_no_face(std::numeric_limits<int64_t>::min()), st0);
+    check_state_identical(mt.state(), st0);
+
+    // Prove EMA history was neither blended by backwards update() nor cleared by backwards update_no_face():
+    //   expected ema_probs_[4] = 0.5*0.80 + 0.5*0.20 = 0.50
+    //   expected ema_valence_  = 0.5*0.60 + 0.5*0.20 = 0.40
+    //   expected ema_arousal_  = 0.5*0.40 + 0.5*0.00 = 0.20
+    EmotionPrediction p_probe{};
+    p_probe.probs[4] = 0.20f;
+    p_probe.has_va = true;
+    p_probe.valence = 0.20f;
+    p_probe.arousal = 0.00f;
+    const auto st1 = mt.update(p_probe, box_b, 5033);
+    CHECK(st1.visible && st1.emotion == "Happiness");
+    CHECK(st1.timestamp_ms == 5033 && st1.seq == st0.seq + 1);
+    CHECK(std::abs(st1.confidence - 0.50f) < 1e-5f);
+    CHECK(std::abs(st1.valence - 0.40f) < 1e-5f);
+    CHECK(std::abs(st1.arousal - 0.20f) < 1e-5f);
+    CHECK(st1.face_box.valid && st1.face_box.x == box_b.x);
+
+    CHECK(mt.update(neutral, box_b, 5999).visible);
+    CHECK(!mt.update(neutral, box_b, 6000).visible);
+}
+
+// Hidden-state rejection: backwards update() & update_no_face() from hidden state
+//     (with live EMA) must NOT trigger a stale emotion, mutate face_box, or corrupt EMA
+void test_late_updates_while_hidden() {
+    TriggerConfig hcfg;
+    hcfg.threshold = 0.70f;
+    hcfg.smooth_alpha = 0.50f;
+    hcfg.hold_ms = 500;
+    EmotionTrigger ht(hcfg);
+
+    const NormalizedBox box_a{true, 0.25f, 0.35f, 0.20f, 0.25f};
+    const NormalizedBox box_b{true, 0.70f, 0.60f, 0.22f, 0.28f};
+
+    EmotionPrediction mild_sad{};
+    mild_sad.probs[6] = 0.40f; // Sadness below threshold
+    mild_sad.has_va = true;
+    mild_sad.valence = -0.40f;
+    mild_sad.arousal = 0.20f;
+
+    const auto h0 = ht.update(mild_sad, box_a, 5000);
+    CHECK(!h0.visible && h0.emotion_index == 6 && h0.emotion == "Sadness");
+    CHECK(h0.timestamp_ms == 5000 && h0.seq == 1 && h0.face_box.valid && h0.face_box.x == box_a.x);
+
+    // Stale high-confidence happy & surprise predictions from earlier timestamps MUST NOT trigger!
+    EmotionPrediction stale_happy{};
+    stale_happy.probs[4] = 0.99f;
+    stale_happy.has_va = true;
+    stale_happy.valence = 0.90f;
+    stale_happy.arousal = 0.90f;
+    check_state_identical(ht.update(stale_happy, box_b, 4999), h0);
+    check_state_identical(ht.update(stale_happy, box_b, 1000), h0);
+    check_state_identical(ht.update_no_face(4999), h0);
+    check_state_identical(ht.state(), h0);
+
+    // Next forward frame proves EMA was untouched by rejected stale_happy & update_no_face:
+    //   ema_probs_[6] = 0.5*0.40 + 0.5*0.20 = 0.30, ema_probs_[4] = 0.5*0.0 + 0.5*0.20 = 0.10
+    EmotionPrediction next_mild{};
+    next_mild.probs[6] = 0.20f;
+    next_mild.probs[4] = 0.20f;
+    next_mild.has_va = true;
+    next_mild.valence = 0.00f;
+    next_mild.arousal = 0.00f;
+    const auto h1 = ht.update(next_mild, box_b, 5033);
+    CHECK(!h1.visible && h1.emotion_index == 6 && h1.emotion == "Sadness");
+    CHECK(h1.timestamp_ms == 5033 && h1.seq == 2);
+    CHECK(std::abs(h1.confidence - 0.30f) < 1e-5f);
+    CHECK(std::abs(h1.valence - (-0.20f)) < 1e-5f);
+    CHECK(std::abs(h1.arousal - 0.10f) < 1e-5f);
+    CHECK(h1.face_box.valid && h1.face_box.x == box_b.x);
+}
+
+// Backwards update() after update_no_face() does not re-initialize EMA or re-trigger; equal timestamp works
+void test_late_update_after_no_face() {
+    const EmotionPrediction happy = make_happy_pred();
     const NormalizedBox box = make_default_box();
+    TriggerConfig mcfg;
+    mcfg.threshold = 0.70f;
+    mcfg.smooth_alpha = 0.50f;
+    mcfg.hold_ms = 500;
+    EmotionTrigger mt(mcfg);
 
-    // (a) Out-of-order update() & update_no_face() from visible state leave state, seq, timestamp, EMA, hold, and boxes untouched
-    {
-        TriggerConfig mcfg;
-        mcfg.threshold = 0.70f;
-        mcfg.hysteresis = 0.10f;
-        mcfg.smooth_alpha = 0.50f;
-        mcfg.hold_ms = 1000;
-        EmotionTrigger mt(mcfg);
+    CHECK(mt.update(happy, box, 1000).visible);
+    const auto nf = mt.update_no_face(2000);
+    CHECK(!nf.visible && nf.timestamp_ms == 2000 && !nf.face_box.valid);
 
-        const NormalizedBox box_a{true, 0.30f, 0.40f, 0.20f, 0.30f};
-        const NormalizedBox box_b{true, 0.75f, 0.65f, 0.18f, 0.22f};
+    check_state_identical(mt.update(happy, box, 1999), nf);
 
-        EmotionPrediction p_happy{};
-        p_happy.probs[4] = 0.80f;
-        p_happy.has_va = true;
-        p_happy.valence = 0.60f;
-        p_happy.arousal = 0.40f;
+    EmotionPrediction p_low{};
+    p_low.probs[4] = 0.30f;
+    const auto eq = mt.update(p_low, box, 2000);
+    CHECK(!eq.visible && eq.timestamp_ms == 2000 && eq.seq == nf.seq + 1);
+    CHECK(std::abs(eq.confidence - 0.30f) < 1e-5f);
+}
 
-        EmotionPrediction p_surprise{};
-        p_surprise.probs[7] = 0.96f;
-        p_surprise.has_va = true;
-        p_surprise.valence = -0.50f;
-        p_surprise.arousal = 0.95f;
+// Negative initial timestamps (explicit has_last_ms_ flag, not 0 sentinel)
+void test_trigger_negative_timestamps() {
+    const EmotionPrediction happy = make_happy_pred();
+    const NormalizedBox box = make_default_box();
+    TriggerConfig mcfg;
+    mcfg.threshold = 0.70f;
+    mcfg.smooth_alpha = 0.0f;
+    mcfg.hold_ms = 500;
 
-        const auto st0 = mt.update(p_happy, box_a, 5000);
-        CHECK(st0.visible && st0.emotion == "Happiness" && st0.timestamp_ms == 5000 && st0.seq == 1);
+    EmotionTrigger nt1(mcfg);
+    const auto n0 = nt1.update(happy, box, -10000);
+    CHECK(n0.visible && n0.timestamp_ms == -10000 && n0.seq == 1);
+    EmotionPrediction p_surp{};
+    p_surp.probs[7] = 0.95f;
+    check_state_identical(nt1.update(p_surp, box, -10001), n0);
+    check_state_identical(nt1.update_no_face(-10001), n0);
+    const auto n_eq = nt1.update(p_surp, box, -10000);
+    CHECK(n_eq.visible && n_eq.emotion == "Surprise" && n_eq.timestamp_ms == -10000 && n_eq.seq == 2);
 
-        check_state_identical(mt.update(p_surprise, box_b, 4999), st0);
-        check_state_identical(mt.update(neutral, box_b, 1000), st0);
-        check_state_identical(mt.update(p_surprise, box_b, 0), st0);
-        check_state_identical(mt.update(p_surprise, box_b, -5000), st0);
-        check_state_identical(mt.update(p_surprise, box_b, std::numeric_limits<int64_t>::min()), st0);
+    EmotionTrigger nt2(mcfg);
+    const auto nf0 = nt2.update_no_face(-5000);
+    CHECK(!nf0.visible && nf0.timestamp_ms == -5000 && nf0.seq == 1);
+    check_state_identical(nt2.update(happy, box, -5001), nf0);
+    const auto nf1 = nt2.update(happy, box, -5000);
+    CHECK(nf1.visible && nf1.timestamp_ms == -5000 && nf1.seq == 2);
 
-        check_state_identical(mt.update_no_face(4999), st0);
-        check_state_identical(mt.update_no_face(1000), st0);
-        check_state_identical(mt.update_no_face(std::numeric_limits<int64_t>::min()), st0);
-        check_state_identical(mt.state(), st0);
+    EmotionTrigger nt3(mcfg);
+    const auto z0 = nt3.update(happy, box, 0);
+    CHECK(z0.visible && z0.timestamp_ms == 0 && z0.seq == 1);
+    check_state_identical(nt3.update(p_surp, box, -1), z0);
+    check_state_identical(nt3.update_no_face(-1), z0);
+}
 
-        // Prove EMA history was neither blended by backwards update() nor cleared by backwards update_no_face():
-        //   expected ema_probs_[4] = 0.5*0.80 + 0.5*0.20 = 0.50
-        //   expected ema_valence_  = 0.5*0.60 + 0.5*0.20 = 0.40
-        //   expected ema_arousal_  = 0.5*0.40 + 0.5*0.00 = 0.20
-        EmotionPrediction p_probe{};
-        p_probe.probs[4] = 0.20f;
-        p_probe.has_va = true;
-        p_probe.valence = 0.20f;
-        p_probe.arousal = 0.00f;
-        const auto st1 = mt.update(p_probe, box_b, 5033);
-        CHECK(st1.visible && st1.emotion == "Happiness");
-        CHECK(st1.timestamp_ms == 5033 && st1.seq == st0.seq + 1);
-        CHECK(std::abs(st1.confidence - 0.50f) < 1e-5f);
-        CHECK(std::abs(st1.valence - 0.40f) < 1e-5f);
-        CHECK(std::abs(st1.arousal - 0.20f) < 1e-5f);
-        CHECK(st1.face_box.valid && st1.face_box.x == box_b.x);
+// clear_active() preserves has_last_ms_ and last_ms_ watermark across resets
+void test_clear_active_keeps_the_time() {
+    const EmotionPrediction happy = make_happy_pred();
+    const NormalizedBox box = make_default_box();
+    TriggerConfig mcfg;
+    mcfg.threshold = 0.70f;
+    mcfg.smooth_alpha = 0.50f;
+    mcfg.hold_ms = 1000;
+    EmotionTrigger ct(mcfg);
 
-        CHECK(mt.update(neutral, box_b, 5999).visible);
-        CHECK(!mt.update(neutral, box_b, 6000).visible);
-    }
+    // clear_active() before any update keeps has_last_ms_ == false so negative initial ts remains valid
+    ct.clear_active();
+    const auto init_neg = ct.update(happy, box, -200);
+    CHECK(init_neg.visible && init_neg.timestamp_ms == -200 && init_neg.seq == 1);
 
-    // (b) Hidden-state rejection: backwards update() & update_no_face() from hidden state
-    //     (with live EMA) must NOT trigger a stale emotion, mutate face_box, or corrupt EMA
-    {
-        TriggerConfig hcfg;
-        hcfg.threshold = 0.70f;
-        hcfg.smooth_alpha = 0.50f;
-        hcfg.hold_ms = 500;
-        EmotionTrigger ht(hcfg);
+    const auto active = ct.update(happy, box, 5000);
+    CHECK(active.visible && active.timestamp_ms == 5000 && active.seq == 2);
+    ct.clear_active();
+    const EmotionState cleared = ct.state();
+    CHECK(!cleared.visible && cleared.emotion_index == 5 && cleared.emotion == "Neutral");
+    CHECK(cleared.timestamp_ms == 5000 && cleared.seq == 2);
+    CHECK(!cleared.face_box.valid && !cleared.framed_box.valid);
 
-        const NormalizedBox box_a{true, 0.25f, 0.35f, 0.20f, 0.25f};
-        const NormalizedBox box_b{true, 0.70f, 0.60f, 0.22f, 0.28f};
+    check_state_identical(ct.update(happy, box, 4999), cleared);
+    check_state_identical(ct.update(happy, box, 1000), cleared);
+    check_state_identical(ct.update_no_face(4999), cleared);
+    check_state_identical(ct.update_no_face(-1000), cleared);
 
-        EmotionPrediction mild_sad{};
-        mild_sad.probs[6] = 0.40f; // Sadness below threshold
-        mild_sad.has_va = true;
-        mild_sad.valence = -0.40f;
-        mild_sad.arousal = 0.20f;
-
-        const auto h0 = ht.update(mild_sad, box_a, 5000);
-        CHECK(!h0.visible && h0.emotion_index == 6 && h0.emotion == "Sadness");
-        CHECK(h0.timestamp_ms == 5000 && h0.seq == 1 && h0.face_box.valid && h0.face_box.x == box_a.x);
-
-        // Stale high-confidence happy & surprise predictions from earlier timestamps MUST NOT trigger!
-        EmotionPrediction stale_happy{};
-        stale_happy.probs[4] = 0.99f;
-        stale_happy.has_va = true;
-        stale_happy.valence = 0.90f;
-        stale_happy.arousal = 0.90f;
-        check_state_identical(ht.update(stale_happy, box_b, 4999), h0);
-        check_state_identical(ht.update(stale_happy, box_b, 1000), h0);
-        check_state_identical(ht.update_no_face(4999), h0);
-        check_state_identical(ht.state(), h0);
-
-        // Next forward frame proves EMA was untouched by rejected stale_happy & update_no_face:
-        //   ema_probs_[6] = 0.5*0.40 + 0.5*0.20 = 0.30, ema_probs_[4] = 0.5*0.0 + 0.5*0.20 = 0.10
-        EmotionPrediction next_mild{};
-        next_mild.probs[6] = 0.20f;
-        next_mild.probs[4] = 0.20f;
-        next_mild.has_va = true;
-        next_mild.valence = 0.00f;
-        next_mild.arousal = 0.00f;
-        const auto h1 = ht.update(next_mild, box_b, 5033);
-        CHECK(!h1.visible && h1.emotion_index == 6 && h1.emotion == "Sadness");
-        CHECK(h1.timestamp_ms == 5033 && h1.seq == 2);
-        CHECK(std::abs(h1.confidence - 0.30f) < 1e-5f);
-        CHECK(std::abs(h1.valence - (-0.20f)) < 1e-5f);
-        CHECK(std::abs(h1.arousal - 0.10f) < 1e-5f);
-        CHECK(h1.face_box.valid && h1.face_box.x == box_b.x);
-    }
-
-    // (c) Backwards update() after update_no_face() does not re-initialize EMA or re-trigger; equal timestamp works
-    {
-        TriggerConfig mcfg;
-        mcfg.threshold = 0.70f;
-        mcfg.smooth_alpha = 0.50f;
-        mcfg.hold_ms = 500;
-        EmotionTrigger mt(mcfg);
-
-        CHECK(mt.update(happy, box, 1000).visible);
-        const auto nf = mt.update_no_face(2000);
-        CHECK(!nf.visible && nf.timestamp_ms == 2000 && !nf.face_box.valid);
-
-        check_state_identical(mt.update(happy, box, 1999), nf);
-
-        EmotionPrediction p_low{};
-        p_low.probs[4] = 0.30f;
-        const auto eq = mt.update(p_low, box, 2000);
-        CHECK(!eq.visible && eq.timestamp_ms == 2000 && eq.seq == nf.seq + 1);
-        CHECK(std::abs(eq.confidence - 0.30f) < 1e-5f);
-    }
-
-    // (d) Negative initial timestamps (explicit has_last_ms_ flag, not 0 sentinel)
-    {
-        TriggerConfig mcfg;
-        mcfg.threshold = 0.70f;
-        mcfg.smooth_alpha = 0.0f;
-        mcfg.hold_ms = 500;
-
-        EmotionTrigger nt1(mcfg);
-        const auto n0 = nt1.update(happy, box, -10000);
-        CHECK(n0.visible && n0.timestamp_ms == -10000 && n0.seq == 1);
-        EmotionPrediction p_surp{};
-        p_surp.probs[7] = 0.95f;
-        check_state_identical(nt1.update(p_surp, box, -10001), n0);
-        check_state_identical(nt1.update_no_face(-10001), n0);
-        const auto n_eq = nt1.update(p_surp, box, -10000);
-        CHECK(n_eq.visible && n_eq.emotion == "Surprise" && n_eq.timestamp_ms == -10000 && n_eq.seq == 2);
-
-        EmotionTrigger nt2(mcfg);
-        const auto nf0 = nt2.update_no_face(-5000);
-        CHECK(!nf0.visible && nf0.timestamp_ms == -5000 && nf0.seq == 1);
-        check_state_identical(nt2.update(happy, box, -5001), nf0);
-        const auto nf1 = nt2.update(happy, box, -5000);
-        CHECK(nf1.visible && nf1.timestamp_ms == -5000 && nf1.seq == 2);
-
-        EmotionTrigger nt3(mcfg);
-        const auto z0 = nt3.update(happy, box, 0);
-        CHECK(z0.visible && z0.timestamp_ms == 0 && z0.seq == 1);
-        check_state_identical(nt3.update(p_surp, box, -1), z0);
-        check_state_identical(nt3.update_no_face(-1), z0);
-    }
-
-    // (e) clear_active() preserves has_last_ms_ and last_ms_ watermark across resets
-    {
-        TriggerConfig mcfg;
-        mcfg.threshold = 0.70f;
-        mcfg.smooth_alpha = 0.50f;
-        mcfg.hold_ms = 1000;
-        EmotionTrigger ct(mcfg);
-
-        // clear_active() before any update keeps has_last_ms_ == false so negative initial ts remains valid
-        ct.clear_active();
-        const auto init_neg = ct.update(happy, box, -200);
-        CHECK(init_neg.visible && init_neg.timestamp_ms == -200 && init_neg.seq == 1);
-
-        const auto active = ct.update(happy, box, 5000);
-        CHECK(active.visible && active.timestamp_ms == 5000 && active.seq == 2);
-        ct.clear_active();
-        const EmotionState cleared = ct.state();
-        CHECK(!cleared.visible && cleared.emotion_index == 5 && cleared.emotion == "Neutral");
-        CHECK(cleared.timestamp_ms == 5000 && cleared.seq == 2);
-        CHECK(!cleared.face_box.valid && !cleared.framed_box.valid);
-
-        check_state_identical(ct.update(happy, box, 4999), cleared);
-        check_state_identical(ct.update(happy, box, 1000), cleared);
-        check_state_identical(ct.update_no_face(4999), cleared);
-        check_state_identical(ct.update_no_face(-1000), cleared);
-
-        EmotionPrediction p_fresh{};
-        p_fresh.probs[4] = 0.25f;
-        const auto resumed = ct.update(p_fresh, box, 5000);
-        CHECK(!resumed.visible && resumed.timestamp_ms == 5000 && resumed.seq == 3);
-        CHECK(std::abs(resumed.confidence - 0.25f) < 1e-5f);
-    }
+    EmotionPrediction p_fresh{};
+    p_fresh.probs[4] = 0.25f;
+    const auto resumed = ct.update(p_fresh, box, 5000);
+    CHECK(!resumed.visible && resumed.timestamp_ms == 5000 && resumed.seq == 3);
+    CHECK(std::abs(resumed.confidence - 0.25f) < 1e-5f);
 }
 
 // An EmotionSession that shows Happiness since `now_ms`, held for 1500 ms.
@@ -1667,15 +1685,35 @@ int main() {
     test_active_emotion_switching_and_hold_extension();
     test_parse_emotion_list_edge_cases();
     test_calibrator_reset_min_samples_and_extreme_logits();
-    test_hidden_state_sync_clamps_saturation_and_escaping();
-    test_calibrator_live_recalibration_and_int64_spans();
+    test_hidden_state_names();
+    test_huge_hold_time();
+    test_non_finite_prediction();
+    test_no_emotion_enabled();
+    test_longest_calibration();
+    test_emotion_json_escapes();
+    test_recalibration();
+    test_calibrator_limits();
+    test_calibrator_wide_timestamps();
+    test_calibrator_early_samples();
+    test_trigger_wide_timestamps();
     test_no_face_va_clearing_clear_active_and_getters();
-    test_config_clamps_include_neutral_zero_bounds_and_roi_extremes();
+    test_trigger_limits();
+    test_neutral_enabled();
+    test_no_hold_and_no_hysteresis();
+    test_roi_extremes();
     test_monotonic_hold_and_overflow_safe_roi();
-    test_calibrator_overflow_va_sanitization_ties_and_isolation();
+    test_calibrator_huge_logits();
+    test_calibrator_bad_output();
+    test_equal_probabilities();
+    test_smallest_release_threshold();
+    test_hysteresis_per_emotion();
     test_calibrator_pre_start_timestamp_rejection();
     test_active_emotion_hysteresis_stickiness();
-    test_monotonic_timestamp_watermark_and_hidden_rejection();
+    test_late_updates_while_visible();
+    test_late_updates_while_hidden();
+    test_late_update_after_no_face();
+    test_trigger_negative_timestamps();
+    test_clear_active_keeps_the_time();
     test_session_capture_loss();
     test_session_calibration();
     test_session_failed_inference_and_face_position();
