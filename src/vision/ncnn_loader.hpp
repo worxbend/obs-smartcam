@@ -11,6 +11,7 @@
 
 #include "net.h"
 #include "vision/embedded_models.hpp"
+#include "vision/gpu_failover.hpp"
 #if NCNN_VULKAN
 #include "command.h"
 #include "gpu.h"
@@ -220,6 +221,11 @@ inline bool load_ncnn_net_with_probe(ncnn::Net& net,
         std::forward<LoadNetFn>(load_net),
         std::forward<ProbeFn>(probe),
         err);
+}
+
+// Call after every load: if `net` ended up on the GPU, `failover` can move it to the CPU with `load_on_cpu`.
+inline void arm_failover(GpuFailover& failover, const ncnn::Net& net, GpuFailover::LoadOnCpu load_on_cpu) {
+    failover.reset(net.opt.use_vulkan_compute ? std::move(load_on_cpu) : nullptr);
 }
 
 struct NcnnOutputSlot {

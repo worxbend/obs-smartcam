@@ -234,38 +234,30 @@ bool load_and_probe(Model& model, const char* name, bool use_vulkan, int cpu_thr
 BackgroundRemover::BackgroundRemover(BackgroundStyle style) : painter_(std::move(style)) {}
 BackgroundRemover::~BackgroundRemover() = default;
 
-bool BackgroundRemover::load_human_seg(const std::string& param_path, const std::string& bin_path, bool use_vulkan, int cpu_threads, std::string& err) {
+bool BackgroundRemover::load_human_seg_net(const LoadNet& load, bool use_vulkan, int cpu_threads, std::string& err) {
     auto model = std::make_unique<HumanSeg>();
     if (!load_and_probe(*model, kHumanSegModel, use_vulkan, cpu_threads,
-                        [&](std::string& e) { return load_ncnn_net_files(model->net, param_path, bin_path, "background removal", e); },
+                        [&](std::string& e) { return load(model->net, e); },
                         [&] { model->smooth.clear(); }, err)) {
         return false;
     }
     human_seg_ = std::move(model);
-    human_seg_failover_.reset(nullptr);
-    if (human_seg_->net.opt.use_vulkan_compute) {
-        human_seg_failover_.reset([this, param_path, bin_path, cpu_threads](std::string& e) { return load_human_seg(param_path, bin_path, false, cpu_threads, e); });
-    }
+    arm_failover(human_seg_failover_, human_seg_->net, [this, load, cpu_threads](std::string& e) { return load_human_seg_net(load, false, cpu_threads, e); });
     return true;
+}
+
+bool BackgroundRemover::load_human_seg(const std::string& param_path, const std::string& bin_path, bool use_vulkan, int cpu_threads, std::string& err) {
+    return load_human_seg_net([param_path, bin_path](ncnn::Net& net, std::string& e) {
+        return load_ncnn_net_files(net, param_path, bin_path, "background removal", e);
+    }, use_vulkan, cpu_threads, err);
 }
 
 bool BackgroundRemover::load_human_seg(const EmbeddedModelData& data, bool use_vulkan, int cpu_threads, std::string& err) {
     if (!validate_ncnn_embedded_model(data, "background removal", err)) return false;
-    auto model = std::make_unique<HumanSeg>();
-    if (!load_and_probe(*model, kHumanSegModel, use_vulkan, cpu_threads,
-                        [&](std::string& e) {
-                            return load_ncnn_net_memory(model->net, reinterpret_cast<const char*>(data.param_data), data.param_size,
-                                                        data.bin_data, data.bin_size, "background removal", e);
-                        },
-                        [&] { model->smooth.clear(); }, err)) {
-        return false;
-    }
-    human_seg_ = std::move(model);
-    human_seg_failover_.reset(nullptr);
-    if (human_seg_->net.opt.use_vulkan_compute) {
-        human_seg_failover_.reset([this, data, cpu_threads](std::string& e) { return load_human_seg(data, false, cpu_threads, e); });
-    }
-    return true;
+    return load_human_seg_net([data](ncnn::Net& net, std::string& e) {
+        return load_ncnn_net_memory(net, reinterpret_cast<const char*>(data.param_data), data.param_size,
+                                    data.bin_data, data.bin_size, "background removal", e);
+    }, use_vulkan, cpu_threads, err);
 }
 
 bool BackgroundRemover::load_rvm(const std::string& param_path, const std::string& bin_path, bool use_vulkan, int cpu_threads, std::string& err) {

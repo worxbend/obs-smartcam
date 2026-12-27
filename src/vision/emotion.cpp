@@ -78,10 +78,7 @@ bool EmotionClassifier::load_net(const std::function<bool(std::string&)>& load, 
     }
     loaded_ = true;
     backend_label_ = format_ncnn_backend_label(model_name_, impl_->net);
-    impl_->failover.reset(nullptr);
-    if (impl_->net.opt.use_vulkan_compute) {
-        impl_->failover.reset([this, load, cpu_threads](std::string& e) { return load_net(load, false, cpu_threads, e); });
-    }
+    arm_failover(impl_->failover, impl_->net, [this, load, cpu_threads](std::string& e) { return load_net(load, false, cpu_threads, e); });
     return true;
 }
 

@@ -6,8 +6,13 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+
+namespace ncnn {
+class Net;
+}
 
 namespace ofe {
 
@@ -59,6 +64,9 @@ private:
     std::chrono::steady_clock::time_point last_failure_{};
     int fail_runs_ = 0;
 
+    using LoadNet = std::function<bool(ncnn::Net& net, std::string& err)>;
+    // `load` is kept to repeat it on the CPU.
+    bool load_human_seg_net(const LoadNet& load, bool use_vulkan, int cpu_threads, std::string& err);
     template <typename Model>
     bool run(Model& model, const uint8_t* src, int width, int height, PersonMask& mask);
 };

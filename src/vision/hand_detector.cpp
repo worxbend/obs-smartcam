@@ -573,10 +573,7 @@ bool HandDetector::load_nets(const std::function<bool(std::string&)>& load, bool
     }
     loaded_ = true;
     backend_label_ = format_ncnn_backend_label("MediaPipe Hands", impl_->palm_net);
-    impl_->failover.reset(nullptr);
-    if (impl_->palm_net.opt.use_vulkan_compute) {
-        impl_->failover.reset([this, load, cpu_threads](std::string& e) { return load_nets(load, false, cpu_threads, e); });
-    }
+    arm_failover(impl_->failover, impl_->palm_net, [this, load, cpu_threads](std::string& e) { return load_nets(load, false, cpu_threads, e); });
     return true;
 }
 
