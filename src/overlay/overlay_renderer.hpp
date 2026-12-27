@@ -3,6 +3,7 @@
 #include "features/auto_framer.hpp"
 #include "features/emotion_trigger.hpp"
 #include "features/gesture_reactions.hpp"
+#include "overlay/watermark.hpp"
 
 #include <cstdint>
 #include <mutex>
@@ -13,10 +14,11 @@ namespace ofe {
 struct OverlayConfig {
     bool reactions = false;
     bool emotion = false;
-    bool any() const { return reactions || emotion; }
+    Watermark watermark{};
+    bool any() const { return reactions || emotion || !watermark.shapes.empty(); }
 };
 
-// Draws reactions and the emotion emoji straight into RGB frames, for outputs that cannot layer the
+// Draws reactions, the emotion emoji and the watermark straight into RGB frames, for outputs that cannot layer the
 // browser overlays (the virtual camera). Animations depend only on elapsed time, so they run at the
 // right speed at any frame rate. update() and draw() may be called from different threads.
 class OverlayRenderer {
@@ -29,6 +31,8 @@ public:
 
     // True if draw() would change the frame.
     bool visible(int64_t now_ms) const;
+    // True if draw() would also change it differently a moment later; a watermark alone does not.
+    bool animating(int64_t now_ms) const;
     void draw(uint8_t* rgb, int width, int height, int64_t now_ms);
 
 private:

@@ -354,6 +354,17 @@ void test_worker_animates_between_camera_frames() {
     worker.submit(shared_frame(rgb, 64, 48), CropRect{0, 0, 64, 48});
     CHECK(writes_after(250) == 1);
 
+    // Only a watermark: drawn, but not again and again, as it does not move.
+    {
+        OverlayRenderer still({.watermark = make_watermark("x")});
+        FakeState marked;
+        VirtualCamera marked_cam(std::make_unique<FakeDevice>(marked), 30, &still);
+        CHECK(marked_cam.start(64, 48, 0));
+        CHECK(!marked_cam.animating(0));
+        marked_cam.write_rgb(rgb.data(), 64, 48, 0);
+        CHECK(marked.last != st.last);
+    }
+
     // Overlay on screen: the same frame is redrawn, then repeats stop once the camera has stalled.
     ReactionState react;
     react.active = true;

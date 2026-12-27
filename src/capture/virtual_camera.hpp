@@ -78,7 +78,7 @@ public:
     bool start(int width, int height, int64_t now_ms);
     // True while connected, or when a reconnect attempt is due.
     bool wants_frame(int64_t now_ms) const;
-    // True while connected with an overlay on screen, i.e. repeating a frame would show new animation.
+    // True while connected with a moving overlay on screen, i.e. repeating a frame would show new animation.
     bool animating(int64_t now_ms) const;
     void write_rgb(const uint8_t* rgb, int width, int height, int64_t now_ms);
     // The input's frame rate changed; the device is told with the next frame.

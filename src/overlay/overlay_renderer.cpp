@@ -67,11 +67,15 @@ bool OverlayRenderer::emoji_visible(int64_t now_ms) const {
     return emoji_.shown || (emoji_.ever_shown && now_ms - emoji_.changed_ms < kEmojiFadeMs);
 }
 
-bool OverlayRenderer::visible(int64_t now_ms) const {
+bool OverlayRenderer::animating(int64_t now_ms) const {
     std::lock_guard<std::mutex> lk(mu_);
     return emoji_visible(now_ms) || std::any_of(effects_.begin(), effects_.end(), [&](const Effect& fx) {
         return now_ms - fx.start_ms < reaction_duration_ms(fx.kind);
     });
+}
+
+bool OverlayRenderer::visible(int64_t now_ms) const {
+    return !cfg_.watermark.shapes.empty() || animating(now_ms);
 }
 
 void OverlayRenderer::draw(uint8_t* rgb, int width, int height, int64_t now_ms) {
@@ -85,6 +89,7 @@ void OverlayRenderer::draw(uint8_t* rgb, int width, int height, int64_t now_ms) 
         emoji = emoji_;
         show_emoji = emoji_visible(now_ms);
     }
+    draw_watermark(rgb, width, height, cfg_.watermark); // below the rest, as in the browser
     if (show_emoji) draw_emoji(rgb, width, height, emoji, now_ms);
 
     std::erase_if(effects, [&](const Effect& fx) { return now_ms - fx.start_ms >= reaction_duration_ms(fx.kind); });

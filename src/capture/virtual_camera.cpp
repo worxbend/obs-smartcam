@@ -425,7 +425,7 @@ bool VirtualCamera::wants_frame(int64_t now_ms) const {
 }
 
 bool VirtualCamera::animating(int64_t now_ms) const {
-    return active() && overlay_ && overlay_->visible(now_ms);
+    return active() && overlay_ && overlay_->animating(now_ms);
 }
 
 void VirtualCamera::write_rgb(const uint8_t* rgb, int width, int height, int64_t now_ms) {

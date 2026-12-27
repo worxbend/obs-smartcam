@@ -1,15 +1,18 @@
 #include "overlay/overlay_renderer.hpp"
 #include "overlay/flat_face.hpp"
 #include "overlay/flat_reaction.hpp"
+#include "overlay/watermark.hpp"
 #include "test_macros.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
 #include <string>
+#include <tuple>
 
 using namespace ofe;
 
@@ -210,6 +213,116 @@ void test_any_frame_size() {
     r.draw(nullptr, 64, 64, 0);
 }
 
+void test_os_release() {
+    CHECK(parse_os_release("NAME=\"CachyOS Linux\"\nPRETTY_NAME=\"CachyOS\"\nID=cachyos\n") == "CachyOS");
+    CHECK(parse_os_release("NAME=Fedora\nVERSION=1") == "Fedora");
+    CHECK(parse_os_release("PRETTY_NAME=\nNAME='Arch Linux'\r\n") == "Arch Linux");
+    CHECK(parse_os_release("PRETTY_NAME=\"A \\\"b\\\" \\$c\"\n") == "A \"b\" $c");
+    CHECK(parse_os_release("# PRETTY_NAME=no\n  PRETTY_NAME=\"  Debian GNU/Linux 12  \"  \n") == "Debian GNU/Linux 12");
+    CHECK(parse_os_release("PRETTY_NAME=\"a\tb\x1b[0m\x7f\"") == "ab[0m");
+    CHECK(parse_os_release("PRETTY_NAME=\"\u041a\u0430x\"") == "??x");
+    CHECK(parse_os_release("PRETTY_NAME=" + std::string(100000, 'x')).size() == 256);
+    for (const char* none : {"", "\n\n", "=", "PRETTY_NAME", "PRETTY_NAME=\"\nNAME=\"", "MY_NAME=x", "ID=arch"}) {
+        CHECK(parse_os_release(none).empty());
+    }
+    CHECK(parse_os_release(std::string("PRETTY_NAME=a\0b", 15)) == "ab");
+    CHECK(!distribution_name().empty());
+}
+
+void test_watermark(const std::string& dir) {
+    const Watermark mark = make_watermark("CachyOS");
+    // One pixel per unit on black. The logo is dark on a light tile, which its holes show: the belly and the feet.
+    const int w = static_cast<int>(std::ceil(mark.width)), h = 100;
+    std::vector<uint8_t> rgb(static_cast<size_t>(w * h) * 3, 0);
+    fill_shapes(rgb.data(), w, h, mark.shapes, 1.0, 0.0, 0.0);
+    const auto logo = [&](double x, double y) { // in the units of the SVG file
+        const auto at = [](double v) { return static_cast<size_t>(14.0 + v * 72.0 / 495.0); };
+        return static_cast<int>(rgb[(at(y) * static_cast<size_t>(w) + at(x)) * 3]);
+    };
+    CHECK(logo(20, 250) < 80 && logo(475, 250) < 80);    // both halves of the frame
+    CHECK(logo(80, 80) > 200);                           // inside the frame, beside the penguin
+    CHECK(logo(240, 110) < 80);                          // head
+    CHECK(logo(240, 280) > 200);                         // belly
+    CHECK(logo(155, 370) > 200 && logo(340, 370) > 200); // feet
+    // Letters are open in the middle, too: how often an outline runs around the center of its box.
+    const auto turns_around_center = [](char c) {
+        const std::vector<ArtPoint> points = make_watermark(std::string(1, c)).shapes.back().points;
+        const auto [left, right] = std::minmax_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.x < b.x; });
+        const auto [top, bottom] = std::minmax_element(points.begin(), points.end(), [](auto& a, auto& b) { return a.y < b.y; });
+        const double x = (left->x + right->x) / 2, y = (top->y + bottom->y) / 2 + 0.01;
+        int turns = 0;
+        for (size_t i = 0; i < points.size(); ++i) {
+            const ArtPoint &a = points[i], &b = points[(i + 1) % points.size()];
+            if ((a.y <= y) != (b.y <= y) && a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y) > x) turns += a.y < b.y ? 1 : -1;
+        }
+        return std::abs(turns);
+    };
+    for (const char open : {'O', 'o', 'D', '0', 'Q'}) CHECK(turns_around_center(open) == 0);
+    for (const char filled : {'.', '-', 'H', 'I', 'l'}) CHECK(turns_around_center(filled) == 1);
+
+    // Every character has a picture, and what has none is shown as "?".
+    for (char c = '!'; c <= '~'; ++c) {
+        const Watermark one = make_watermark(std::string(1, c));
+        CHECK(one.shapes.size() == mark.shapes.size() - 7 + 1);
+        for (const ArtPoint& p : one.shapes.back().points) CHECK(p.x > 90 && p.x < 130 && p.y > 50 && p.y < 90);
+    }
+    CHECK(same(make_watermark("\u00e9\n\x01").shapes, make_watermark("?").shapes));
+    CHECK(same(make_watermark("\x80\xff").shapes, make_watermark("?").shapes)); // broken UTF-8
+    CHECK(make_watermark("").shapes.size() == mark.shapes.size() - 7);
+    // Long names are cut.
+    const Watermark longest = make_watermark(std::string(5000, 'W'));
+    CHECK(same(longest.shapes, make_watermark(std::string(29, 'W') + "...").shapes));
+
+    const std::string svg = watermark_svg(mark);
+    CHECK(svg.starts_with("<svg ") && svg.ends_with("</g></svg>") && svg.find("CachyOS") == std::string::npos);
+    CHECK(watermark_svg({}).empty());
+    // Text from the system never reaches the markup.
+    CHECK(watermark_svg(make_watermark("<script>&\"'")).find("script") == std::string::npos);
+
+    // Only the watermark: always visible, never animating, in the bottom right corner.
+    OverlayConfig cfg;
+    CHECK(!cfg.any());
+    CHECK(!OverlayRenderer(cfg).visible(0));
+    cfg.watermark = mark;
+    CHECK(cfg.any());
+    OverlayRenderer r(cfg);
+    CHECK(r.visible(0) && !r.animating(0));
+    for (const auto& [name, fw, fh] : {std::tuple{"720", 1280, 720}, {"portrait", 720, 1280}, {"square", 720, 720}, {"1080", 1920, 1080}}) {
+        for (const int shade : {8, 128, 248}) {
+            const std::vector<uint8_t> before(static_cast<size_t>(fw * fh) * 3, static_cast<uint8_t>(shade));
+            std::vector<uint8_t> out = before;
+            r.draw(out.data(), fw, fh, 0);
+            dump(dir, "watermark_" + std::string(name) + "_" + std::to_string(shade), out, fw, fh);
+            int x0 = fw, y0 = fh, x1 = 0, y1 = 0;
+            for (int y = 0; y < fh; ++y) {
+                for (int x = 0; x < fw; ++x) {
+                    if (out[static_cast<size_t>(y * fw + x) * 3] == shade) continue;
+                    x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+                }
+            }
+            const int margin = 3 * std::min(fw, fh) / 100;
+            CHECK(x0 > fw / 2 && y1 - y0 <= fh * 9 / 100 + 1 && y1 - y0 > fh / 25);
+            CHECK(std::abs(fw - 1 - x1 - margin) <= 2 && std::abs(fh - 1 - y1 - margin) <= 2);
+        }
+    }
+    constexpr int kFrames = 200;
+    auto large = frame(1920, 1080);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int f = 0; f < kFrames; ++f) r.draw(large.data(), 1920, 1080, 0);
+    std::cout << "watermark at 1080p: "
+              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kFrames << " ms/frame\n";
+    // Tiny frames must not crash.
+    for (const auto& [fw, fh] : {std::pair{2, 2}, {64, 2}, {2, 64}}) {
+        auto tiny = frame(fw, fh);
+        r.draw(tiny.data(), fw, fh, 0);
+    }
+    // A reaction on top animates as usual.
+    cfg.reactions = true;
+    OverlayRenderer both(cfg);
+    both.update({}, fired(ReactionKind::Hearts, 1), {}, 0);
+    CHECK(both.animating(100) && !both.animating(60000) && both.visible(60000));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -219,6 +332,8 @@ int main(int argc, char** argv) {
     test_reactions(dir);
     test_emotion(dir);
     test_any_frame_size();
+    test_os_release();
+    test_watermark(dir);
     std::cout << "All overlay tests passed!\n";
     return 0;
 }

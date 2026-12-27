@@ -185,6 +185,7 @@ add_library(obs_smartcam_core STATIC
     src/overlay/flat_face.cpp
     src/overlay/flat_reaction.cpp
     src/overlay/overlay_renderer.cpp
+    src/overlay/watermark.cpp
     src/server/http_protocol.cpp
     src/server/mjpeg_channel.cpp
     src/server/obs_server.cpp
