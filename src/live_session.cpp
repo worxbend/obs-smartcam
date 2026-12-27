@@ -61,7 +61,7 @@ bool sleep_interruptible_ms(int64_t duration_ms) {
     return false;
 }
 
-bool open_camera(ofe::V4L2Camera& camera, const ofe::AppConfig& cfg, const std::string& device_path, std::string& err) {
+bool open_camera(V4L2Camera& camera, const AppConfig& cfg, const std::string& device_path, std::string& err) {
     return cfg.replay_path.empty() ? camera.open(device_path, cfg.width, cfg.height, cfg.fps, err)
                                    : camera.open_replay(cfg.replay_path, cfg.fps, err);
 }
@@ -71,20 +71,20 @@ struct StartupBannerInfo {
     int out_w = 0;
     int out_h = 0;
     bool reactions_active = false;
-    ofe::AutoFrameConfig framing{};
-    ofe::TriggerConfig trigger{};
-    ofe::ReactionConfig reactions{};
+    AutoFrameConfig framing{};
+    TriggerConfig trigger{};
+    ReactionConfig reactions{};
     int64_t calibrate_ms = 0;
-    const ofe::VirtualCamera* virtual_cam = nullptr;
+    const VirtualCamera* virtual_cam = nullptr;
 };
 
-void print_startup_banner(const ofe::AppConfig& cfg,
+void print_startup_banner(const AppConfig& cfg,
                           const StartupBannerInfo& info,
-                          const ofe::V4L2Camera& camera,
-                          const ofe::ObsServer& server) {
+                          const V4L2Camera& camera,
+                          const ObsServer& server) {
     std::cout << "Camera opened : " << info.device_path << " (" << camera.width() << "x" << camera.height()
               << " @ " << camera.fps() << " FPS, " << camera.pixel_format() << ")\n";
-    if (const ofe::MjpegReplay* replay = camera.replay()) {
+    if (const MjpegReplay* replay = camera.replay()) {
         // scripts/bench.py maps event timestamps to clip positions with this.
         std::cout << "Replay        : " << replay->frame_count() << " frames, started at "
                   << std::chrono::duration_cast<std::chrono::milliseconds>(replay->start().time_since_epoch()).count() << " ms\n";
@@ -168,12 +168,12 @@ struct LiveStatus {
     int video_clients = 0;
     float zoom = 1.0f;
     int calibration_samples = 0;
-    const ofe::VirtualCamera* virtual_cam = nullptr;
-    const ofe::EmotionState* emo_state = nullptr;
-    const ofe::ReactionState* reaction_state = nullptr;
+    const VirtualCamera* virtual_cam = nullptr;
+    const EmotionState* emo_state = nullptr;
+    const ReactionState* reaction_state = nullptr;
 };
 
-void print_live_status(const ofe::AppConfig& cfg, const LiveStatus& st) {
+void print_live_status(const AppConfig& cfg, const LiveStatus& st) {
     std::printf("\r[frame %5" PRIu64 "]", st.frame_count);
     if (st.has_detector) std::printf(" det=%.1fms", st.det_ms_ema);
     if (cfg.enable_emotion) std::printf(" emo=%.1fms", st.emo_ms_ema);
@@ -221,40 +221,40 @@ struct GrabFailure {
 };
 
 struct LiveFrameContext {
-    std::shared_ptr<const ofe::FrameRGB> frame;
-    const std::vector<ofe::FaceBox>& faces;
-    const ofe::FramingResult& framing;
+    std::shared_ptr<const FrameRGB> frame;
+    const std::vector<FaceBox>& faces;
+    const FramingResult& framing;
     int64_t now_ms = 0;
 };
 
 struct FaceDetectionResult {
-    std::vector<ofe::FaceBox> faces;
+    std::vector<FaceBox> faces;
     double elapsed_ms = 0.0;
 };
 
 struct LiveSessionDeps {
-    const ofe::AppConfig& cfg;
+    const AppConfig& cfg;
     const std::string& device_path;
     const LoadedModels& models;
-    ofe::V4L2Camera& camera;
-    ofe::ObsServer& server;
-    ofe::AsyncVideoWorker& video_worker;
-    ofe::VirtualCamera* virtual_cam = nullptr;
-    ofe::OverlayRenderer* overlay = nullptr;
-    ofe::AutoFrameConfig effective_framing{};
+    V4L2Camera& camera;
+    ObsServer& server;
+    AsyncVideoWorker& video_worker;
+    VirtualCamera* virtual_cam = nullptr;
+    OverlayRenderer* overlay = nullptr;
+    AutoFrameConfig effective_framing{};
     int out_w = 0;
     int out_h = 0;
 };
 
 // --enhance keeps the extra camera pixels as real detail for zooming in, so it caps automatic output
 // sizes at 720 lines. An explicit --frame-size wins.
-void output_dimensions(const ofe::AppConfig& cfg, const ofe::V4L2Camera& camera, float aspect,
+void output_dimensions(const AppConfig& cfg, const V4L2Camera& camera, float aspect,
                        int& out_w, int& out_h) {
-    ofe::compute_output_dimensions(camera.width(), camera.height(), aspect,
+    compute_output_dimensions(camera.width(), camera.height(), aspect,
                                    cfg.req_frame_width, cfg.req_frame_height, out_w, out_h);
     constexpr int kEnhancedHeight = 720;
     if (cfg.enhance && cfg.req_frame_height == 0 && out_h > kEnhancedHeight) {
-        out_w = std::max(ofe::kMinFrameDim, static_cast<int>(static_cast<int64_t>(out_w) * kEnhancedHeight / out_h) & ~1);
+        out_w = std::max(kMinFrameDim, static_cast<int>(static_cast<int64_t>(out_w) * kEnhancedHeight / out_h) & ~1);
         out_h = kEnhancedHeight;
     }
 }
@@ -285,8 +285,8 @@ public:
         hands_active_ = models_.reactions_active && models_.hand_detector;
         if (emotion_active_ || hands_active_) {
             ScopedStopSignalMask sig_mask;
-            analysis_ = std::make_unique<ofe::AnalysisWorker>(
-                [this](const ofe::FrameRGB& frame, const ofe::AnalysisRequest& request) {
+            analysis_ = std::make_unique<AnalysisWorker>(
+                [this](const FrameRGB& frame, const AnalysisRequest& request) {
                     return analyze(frame, request);
                 });
         }
@@ -326,7 +326,7 @@ public:
             start_initial_calibration();
         }
 
-        ofe::FramePool frames;
+        FramePool frames;
         std::string grab_err;
         while (!stop_requested()) {
             poll_control_requests(steady_now_ms());
@@ -339,7 +339,7 @@ public:
             }
 
             const int64_t grab_start_ms = steady_now_ms();
-            const std::shared_ptr<ofe::FrameRGB> frame = frames.get();
+            const std::shared_ptr<FrameRGB> frame = frames.get();
             if (!camera_.grab_rgb(*frame, 500, grab_err)) {
                 const int64_t elapsed_ms = steady_now_ms() - grab_start_ms;
                 if (!handle_capture_action(handle_grab_failure(GrabFailure{grab_err, elapsed_ms}))) {
@@ -358,7 +358,7 @@ public:
             }
             const int64_t now_ms = steady_now_ms();
 
-            const ofe::FramingResult framing = update_framing_and_video(frame, det.faces, now_ms);
+            const FramingResult framing = update_framing_and_video(frame, det.faces, now_ms);
             process_analysis(LiveFrameContext{frame, det.faces, framing, now_ms});
             update_telemetry_and_print(det.elapsed_ms, framing.state.zoom, now_ms);
 
@@ -370,8 +370,8 @@ public:
     }
 
 private:
-    static ofe::ReactionConfig reaction_config(const ofe::AppConfig& cfg) {
-        ofe::ReactionConfig out = cfg.reactions;
+    static ReactionConfig reaction_config(const AppConfig& cfg) {
+        ReactionConfig out = cfg.reactions;
         out.sparse_detections = cfg.hand_skip > 1;
         return out;
     }
@@ -404,8 +404,8 @@ private:
     }
 
     void poll_control_requests(int64_t poll_ms) {
-        ofe::ControlPollContext<ofe::EmotionTrigger, ofe::NeutralCalibrator,
-                                ofe::AutoFramer, ofe::ReactionTrigger, ofe::ObsServer>
+        ControlPollContext<EmotionTrigger, NeutralCalibrator,
+                                AutoFramer, ReactionTrigger, ObsServer>
             ctx{
                 .emotion_enabled = cfg_.enable_emotion,
                 .camera_enabled = cfg_.video_output_enabled(),
@@ -418,7 +418,7 @@ private:
                 .reaction_trigger = reaction_trigger_,
                 .server = server_,
             };
-        const ofe::ControlPollResult applied = ofe::apply_control_requests(ctx, poll_ms);
+        const ControlPollResult applied = apply_control_requests(ctx, poll_ms);
         if (cfg_.quiet) {
             return;
         }
@@ -439,8 +439,8 @@ private:
         if (analysis_ && reopening) {
             analysis_->discard();
         }
-        ofe::CaptureLossContext<ofe::EmotionTrigger, ofe::NeutralCalibrator,
-                                ofe::ReactionTrigger, ofe::ObsServer>
+        CaptureLossContext<EmotionTrigger, NeutralCalibrator,
+                                ReactionTrigger, ObsServer>
             ctx{
                 .camera_enabled = cfg_.enable_camera,
                 .auto_frame_enabled = effective_framing_.enabled,
@@ -457,15 +457,15 @@ private:
                 .framing_settled = framing_settled_,
                 .publisher = server_,
             };
-        ofe::settle_capture_loss_state(ctx, now_ms);
+        settle_capture_loss_state(ctx, now_ms);
     }
 
     CaptureAction attempt_camera_reopen() {
         const int64_t now_ms = steady_now_ms();
         settle_capture_loss(now_ms, true);
 
-        const ofe::ReopenDecision plan = capture_health_.plan_reopen(now_ms);
-        if (plan.action == ofe::ReopenAction::FatalExit) {
+        const ReopenDecision plan = capture_health_.plan_reopen(now_ms);
+        if (plan.action == ReopenAction::FatalExit) {
             std::cerr << "\nError: sustained V4L2 capture failure on " << device_path_
                       << "; exiting cleanly.\n";
             return CaptureAction::FatalExit;
@@ -503,12 +503,12 @@ private:
         }
 
         const int64_t now_ms = steady_now_ms();
-        const ofe::GrabFailureDecision decision = capture_health_.classify_grab_failure(
+        const GrabFailureDecision decision = capture_health_.classify_grab_failure(
             now_ms, failure.elapsed_ms, camera_.disconnected());
         if (decision.should_log) {
             std::cerr << "\nWarning: V4L2 capture error (" << failure.error << ")\n";
         }
-        if (decision.action == ofe::GrabFailureAction::Reopen) {
+        if (decision.action == GrabFailureAction::Reopen) {
             return attempt_camera_reopen();
         }
         if (decision.should_settle) {
@@ -569,7 +569,7 @@ private:
         return true;
     }
 
-    FaceDetectionResult detect_faces(const ofe::FrameRGB& frame) {
+    FaceDetectionResult detect_faces(const FrameRGB& frame) {
         FaceDetectionResult result{};
         const auto t0 = std::chrono::steady_clock::now();
         if (models_.detector) {
@@ -586,22 +586,22 @@ private:
         return result;
     }
 
-    ofe::FramingResult update_framing_and_video(const std::shared_ptr<const ofe::FrameRGB>& frame,
-                                                const std::vector<ofe::FaceBox>& faces,
-                                                int64_t now_ms) {
-        const ofe::FrameMotionSample body_motion =
+    FramingResult update_framing_and_video(const std::shared_ptr<const FrameRGB>& frame,
+                                           const std::vector<FaceBox>& faces,
+                                           int64_t now_ms) {
+        const FrameMotionSample body_motion =
             frame_motion_.update(frame->data.data(), frame->width, frame->height, now_ms);
 
-        ofe::FramingResult framing{};
+        FramingResult framing{};
         if (cfg_.video_output_enabled() || models_.detector) {
             framing = auto_framer_.update(faces, frame->width, frame->height, now_ms);
             framing.state.camera_enabled = cfg_.enable_camera;
-            ofe::blend_frame_motion(framing.state, body_motion);
+            blend_frame_motion(framing.state, body_motion);
             framing.state.seq = next_framing_seq(framing.state.seq);
             last_framing_state_ = framing.state;
             framing_settled_ = false;
             server_.publish_framing(framing.state);
-            const ofe::FramingState& crop = framing.state;
+            const FramingState& crop = framing.state;
             reaction_trigger_.set_crop({true, crop.x + crop.w / 2, crop.y + crop.h / 2, crop.w, crop.h});
             if (overlay_) {
                 overlay_->update(emotion_state_, reaction_trigger_.state(), framing.state, now_ms);
@@ -612,10 +612,10 @@ private:
                 video_worker_.submit(frame, framing.crop_px);
             }
         } else {
-            ofe::FramingState mstate{};
+            FramingState mstate{};
             mstate.camera_enabled = false;
             mstate.auto_frame = false;
-            ofe::blend_frame_motion(mstate, body_motion);
+            blend_frame_motion(mstate, body_motion);
             mstate.timestamp_ms = now_ms;
             mstate.seq = next_framing_seq(0);
             last_framing_state_ = mstate;
@@ -626,16 +626,16 @@ private:
     }
 
     // Inference only; runs on the analysis thread.
-    ofe::AnalysisResult analyze(const ofe::FrameRGB& frame, const ofe::AnalysisRequest& request) const {
+    AnalysisResult analyze(const FrameRGB& frame, const AnalysisRequest& request) const {
         using Clock = std::chrono::steady_clock;
         const auto elapsed_ms = [](Clock::time_point since) {
             return std::chrono::duration<double, std::milli>(Clock::now() - since).count();
         };
-        ofe::AnalysisResult result;
+        AnalysisResult result;
         if (request.emotion_roi) {
-            const ofe::PixelRoi& roi = *request.emotion_roi;
+            const PixelRoi& roi = *request.emotion_roi;
             const auto t0 = Clock::now();
-            const ofe::EmotionPrediction prediction = models_.classifier->predict_roi_rgb(
+            const EmotionPrediction prediction = models_.classifier->predict_roi_rgb(
                 frame.data.data(), frame.width, frame.height, roi.x1, roi.y1, roi.x2, roi.y2);
             if (prediction.top_confidence > 0.0f) { // a failed run is not a face without expression
                 result.emotion = prediction;
@@ -656,7 +656,7 @@ private:
         if (!analysis_) {
             return;
         }
-        ofe::AnalysisResult result = analysis_->take_result().value_or(ofe::AnalysisResult{});
+        AnalysisResult result = analysis_->take_result().value_or(AnalysisResult{});
         if (emotion_active_) {
             apply_emotion(fctx, result);
         }
@@ -665,7 +665,7 @@ private:
                 reaction_trigger_.update(*result.hands, fctx.frame->width, fctx.frame->height, fctx.now_ms);
                 server_.publish_reaction(reaction_trigger_.state());
             } else {
-                ofe::expire_reaction_if_elapsed(reaction_trigger_, server_, fctx.now_ms);
+                expire_reaction_if_elapsed(reaction_trigger_, server_, fctx.now_ms);
             }
         }
         update_ema(emo_ms_ema_, result.emotion_ms);
@@ -674,9 +674,9 @@ private:
         if (!analysis_->ready(fctx.now_ms)) {
             return;
         }
-        ofe::AnalysisRequest request;
+        AnalysisRequest request;
         if (emotion_active_ && has_tracked_face(fctx)) {
-            request.emotion_roi = ofe::compute_emotion_roi(
+            request.emotion_roi = compute_emotion_roi(
                 fctx.faces[static_cast<size_t>(fctx.framing.tracked_face_index)], is_scrfd_,
                 fctx.frame->width, fctx.frame->height);
         }
@@ -697,8 +697,8 @@ private:
                static_cast<size_t>(fctx.framing.tracked_face_index) < fctx.faces.size();
     }
 
-    void apply_emotion(const LiveFrameContext& fctx, const ofe::AnalysisResult& result) {
-        const std::optional<ofe::EmotionPrediction>& prediction = result.emotion;
+    void apply_emotion(const LiveFrameContext& fctx, const AnalysisResult& result) {
+        const std::optional<EmotionPrediction>& prediction = result.emotion;
         const bool failed = !prediction && result.emotion_ms > 0.0;
         // While the model fails, the last emotion fades like without a face instead of staying forever.
         if (!has_tracked_face(fctx) || failed) {
@@ -712,7 +712,7 @@ private:
                 print_calibration_result();
             }
         } else if (prediction) {
-            const ofe::EmotionPrediction pred =
+            const EmotionPrediction pred =
                 calibrator_.is_calibrated() ? calibrator_.apply(*prediction) : *prediction;
             emotion_state_ = emotion_trigger_.update(pred, fctx.framing.state.face, fctx.now_ms);
             emotion_state_.calibrating = false;
@@ -731,12 +731,12 @@ private:
     void print_calibration_result() const {
         const auto& b = calibrator_.baseline();
         int max_idx = 0;
-        for (int i = 1; i < ofe::kNumEmotions; ++i) {
+        for (int i = 1; i < kNumEmotions; ++i) {
             if (b[i] > b[max_idx]) max_idx = i;
         }
         std::printf("\nCalibration complete (%d samples, removed %s resting bias %.2f)\n",
                     calibrator_.sample_count(),
-                    ofe::kEmotionNames[max_idx],
+                    kEmotionNames[max_idx],
                     static_cast<double>(b[max_idx]));
         std::fflush(stdout);
     }
@@ -775,25 +775,25 @@ private:
         }
     }
 
-    const ofe::AppConfig& cfg_;
+    const AppConfig& cfg_;
     const std::string& device_path_;
     const LoadedModels& models_;
-    ofe::V4L2Camera& camera_;
-    ofe::ObsServer& server_;
-    ofe::AsyncVideoWorker& video_worker_;
-    ofe::VirtualCamera* virtual_cam_ = nullptr;
-    ofe::OverlayRenderer* overlay_ = nullptr;
-    ofe::AutoFrameConfig effective_framing_{};
+    V4L2Camera& camera_;
+    ObsServer& server_;
+    AsyncVideoWorker& video_worker_;
+    VirtualCamera* virtual_cam_ = nullptr;
+    OverlayRenderer* overlay_ = nullptr;
+    AutoFrameConfig effective_framing_{};
     int out_w_ = 0;
     int out_h_ = 0;
     bool is_scrfd_ = false;
-    ofe::AutoFramer auto_framer_;
-    ofe::FrameMotionMeter frame_motion_{};
-    ofe::EmotionTrigger emotion_trigger_;
-    ofe::NeutralCalibrator calibrator_;
-    ofe::ReactionTrigger reaction_trigger_;
-    ofe::EmotionState emotion_state_{};
-    ofe::FramingState last_framing_state_{};
+    AutoFramer auto_framer_;
+    FrameMotionMeter frame_motion_{};
+    EmotionTrigger emotion_trigger_;
+    NeutralCalibrator calibrator_;
+    ReactionTrigger reaction_trigger_;
+    EmotionState emotion_state_{};
+    FramingState last_framing_state_{};
     uint64_t framing_seq_ = 0;
     bool framing_settled_ = false;
     uint64_t frame_count_ = 0;
@@ -808,13 +808,13 @@ private:
     bool emotion_active_ = false;
     bool hands_active_ = false;
     bool detector_signals_warmed_ = false;
-    ofe::CaptureHealth capture_health_{};
+    CaptureHealth capture_health_{};
     int exit_code_ = 0;
-    std::unique_ptr<ofe::AnalysisWorker> analysis_; // last: its thread uses the members above
+    std::unique_ptr<AnalysisWorker> analysis_; // last: its thread uses the members above
 };
 
 // Runs on the video worker. Either argument may be null, but not both.
-ofe::AsyncVideoWorker::FrameFilter make_video_filter(ofe::BackgroundRemover* remover, ofe::FrameSharpener* sharpener) {
+AsyncVideoWorker::FrameFilter make_video_filter(BackgroundRemover* remover, FrameSharpener* sharpener) {
     if (!sharpener) {
         return [remover](const uint8_t* src, int w, int h, uint8_t* dst) { remover->apply(src, w, h, dst); };
     }
@@ -831,7 +831,7 @@ ofe::AsyncVideoWorker::FrameFilter make_video_filter(ofe::BackgroundRemover* rem
 
 } // namespace
 
-int run_live_session(const ofe::AppConfig& cfg,
+int run_live_session(const AppConfig& cfg,
                      const std::string& device_path,
                      const LoadedModels& models) {
     ignore_sigpipe();
@@ -839,7 +839,7 @@ int run_live_session(const ofe::AppConfig& cfg,
     // Maintain strict RAII declaration order so shutdown always runs:
     // video_worker.stop() -> server.stop() -> camera.close(). The virtual camera must outlive
     // video_worker, which writes to it.
-    ofe::V4L2Camera camera;
+    V4L2Camera camera;
     std::string err;
     if (!open_camera(camera, cfg, device_path, err)) {
         if (stop_requested()) {
@@ -852,10 +852,10 @@ int run_live_session(const ofe::AppConfig& cfg,
         return 0;
     }
 
-    ofe::AutoFrameConfig effective_framing = cfg.framing;
+    AutoFrameConfig effective_framing = cfg.framing;
     effective_framing.enabled = cfg.video_output_enabled() && cfg.framing.enabled;
 
-    ofe::ServerConfig scfg;
+    ServerConfig scfg;
     scfg.host = cfg.host;
     scfg.port = cfg.port;
     scfg.out_svg_path = cfg.out_svg;
@@ -864,13 +864,13 @@ int run_live_session(const ofe::AppConfig& cfg,
     scfg.auto_frame_enabled = effective_framing.enabled;
     scfg.reactions_enabled = models.reactions_active;
     scfg.virtual_camera_enabled = cfg.virtual_cam;
-    ofe::Watermark watermark;
+    Watermark watermark;
     if (cfg.watermark) {
-        watermark = ofe::make_watermark(ofe::distribution_name());
+        watermark = make_watermark(distribution_name());
         scfg.watermark_svg = ofe::watermark_svg(watermark);
     }
 
-    ofe::ObsServer server;
+    ObsServer server;
     bool server_started = false;
     {
         ScopedStopSignalMask sig_mask;
@@ -893,20 +893,20 @@ int run_live_session(const ofe::AppConfig& cfg,
         output_dimensions(cfg, camera, effective_framing.target_aspect, out_w, out_h);
     }
 
-    std::unique_ptr<ofe::OverlayRenderer> overlay;
-    std::unique_ptr<ofe::VirtualCamera> virtual_cam;
+    std::unique_ptr<OverlayRenderer> overlay;
+    std::unique_ptr<VirtualCamera> virtual_cam;
     if (cfg.virtual_cam) {
-        const ofe::OverlayConfig overlay_cfg{cfg.virtual_cam_reactions && models.reactions_active,
-                                             cfg.virtual_cam_emotion, std::move(watermark)};
+        const OverlayConfig overlay_cfg{cfg.virtual_cam_reactions && models.reactions_active,
+                                        cfg.virtual_cam_emotion, std::move(watermark)};
         if (overlay_cfg.any()) {
-            overlay = std::make_unique<ofe::OverlayRenderer>(overlay_cfg);
+            overlay = std::make_unique<OverlayRenderer>(overlay_cfg);
         }
-        virtual_cam = std::make_unique<ofe::VirtualCamera>(
-            ofe::make_v4l2_output_device({
+        virtual_cam = std::make_unique<VirtualCamera>(
+            make_v4l2_output_device({
                 cfg.virtual_cam_device,
                 device_path,
                 cfg.virtual_cam_name.empty()
-                    ? ofe::default_virtual_camera_name(ofe::v4l2_card_name(device_path))
+                    ? default_virtual_camera_name(v4l2_card_name(device_path))
                     : cfg.virtual_cam_name,
             }),
             camera.fps(),
@@ -915,17 +915,17 @@ int run_live_session(const ofe::AppConfig& cfg,
         (void)virtual_cam->start(out_w, out_h, steady_now_ms());
     }
 
-    std::unique_ptr<ofe::FrameSharpener> sharpener; // must outlive video_worker
+    std::unique_ptr<FrameSharpener> sharpener; // must outlive video_worker
     if (cfg.enhance && cfg.video_output_enabled()) {
-        sharpener = std::make_unique<ofe::FrameSharpener>(cfg.sharpness, cfg.use_vulkan);
+        sharpener = std::make_unique<FrameSharpener>(cfg.sharpness, cfg.use_vulkan);
         if (!cfg.quiet) {
             std::cout << "Enhance       : camera " << camera.width() << "x" << camera.height() << " -> output "
                       << out_w << "x" << out_h << ", sharpening on " << sharpener->backend_label() << "\n";
         }
     }
 
-    ofe::AsyncVideoWorker video_worker;
-    ofe::BackgroundRemover* const remover = models.background_remover.get();
+    AsyncVideoWorker video_worker;
+    BackgroundRemover* const remover = models.background_remover.get();
     if (remover && !cfg.quiet) {
         std::cout << "Background    : replaced, using " << remover->backend_label() << "\n";
     }

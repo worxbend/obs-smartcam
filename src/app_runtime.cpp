@@ -30,7 +30,7 @@ void install_signal_handlers() {
     ::sigaction(SIGTERM, &sa, nullptr);
 }
 
-bool is_scrfd_detector(const ofe::FaceDetector& detector) {
+bool is_scrfd_detector(const FaceDetector& detector) {
     return detector.kind() != FaceModelKind::RetinaFace320;
 }
 
