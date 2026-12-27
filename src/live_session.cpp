@@ -107,12 +107,19 @@ struct LiveSessionDeps {
 void output_dimensions(const AppConfig& cfg, const V4L2Camera& camera, float aspect,
                        int& out_w, int& out_h) {
     compute_output_dimensions(camera.width(), camera.height(), aspect,
-                                   cfg.req_frame_width, cfg.req_frame_height, out_w, out_h);
+                              cfg.req_frame_width, cfg.req_frame_height, out_w, out_h);
     constexpr int kEnhancedHeight = 720;
     if (cfg.enhance && cfg.req_frame_height == 0 && out_h > kEnhancedHeight) {
         out_w = std::max(kMinFrameDim, static_cast<int>(static_cast<int64_t>(out_w) * kEnhancedHeight / out_h) & ~1);
         out_h = kEnhancedHeight;
     }
+}
+
+// Also restarts a running worker, with another output size.
+bool start_video_worker(AsyncVideoWorker& worker, ObsServer& server, int out_w, int out_h,
+                        int jpeg_quality, VirtualCamera* virtual_cam) {
+    ScopedStopSignalMask sig_mask;
+    return worker.start(&server, out_w, out_h, jpeg_quality, virtual_cam);
 }
 
 class LiveSessionPipeline {
@@ -365,13 +372,7 @@ private:
             return true;
         }
 
-        bool restarted = false;
-        {
-            ScopedStopSignalMask sig_mask;
-            restarted = video_worker_.start(
-                &server_, new_out_w, new_out_h, cfg_.jpeg_quality, virtual_cam_);
-        }
-        if (!restarted) {
+        if (!start_video_worker(video_worker_, server_, new_out_w, new_out_h, cfg_.jpeg_quality, virtual_cam_)) {
             if (!stop_requested()) {
                 std::cerr << "\nError: failed to restart async video encoder worker ("
                           << new_out_w << "x" << new_out_h << ")\n";
@@ -595,6 +596,36 @@ AsyncVideoWorker::FrameFilter make_video_filter(BackgroundRemover* remover, Fram
     };
 }
 
+ServerConfig make_server_config(const AppConfig& cfg, const AutoFrameConfig& framing, bool reactions_active,
+                                const Watermark& watermark) {
+    ServerConfig out;
+    out.host = cfg.host;
+    out.port = cfg.port;
+    out.out_svg_path = cfg.out_svg;
+    out.emotion_enabled = cfg.enable_emotion;
+    out.camera_enabled = cfg.enable_camera;
+    out.auto_frame_enabled = framing.enabled;
+    out.reactions_enabled = reactions_active;
+    out.virtual_camera_enabled = cfg.virtual_cam;
+    out.watermark_svg = watermark_svg(watermark);
+    return out;
+}
+
+// `overlay` may be null and must outlive the result.
+std::unique_ptr<VirtualCamera> make_virtual_camera(const AppConfig& cfg, const std::string& device_path,
+                                                   int fps, OverlayRenderer* overlay) {
+    return std::make_unique<VirtualCamera>(
+        make_v4l2_output_device({
+            cfg.virtual_cam_device,
+            device_path,
+            cfg.virtual_cam_name.empty()
+                ? default_virtual_camera_name(v4l2_card_name(device_path))
+                : cfg.virtual_cam_name,
+        }),
+        fps,
+        overlay);
+}
+
 } // namespace
 
 int run_live_session(const AppConfig& cfg,
@@ -621,26 +652,13 @@ int run_live_session(const AppConfig& cfg,
     AutoFrameConfig effective_framing = cfg.framing;
     effective_framing.enabled = cfg.video_output_enabled() && cfg.framing.enabled;
 
-    ServerConfig scfg;
-    scfg.host = cfg.host;
-    scfg.port = cfg.port;
-    scfg.out_svg_path = cfg.out_svg;
-    scfg.emotion_enabled = cfg.enable_emotion;
-    scfg.camera_enabled = cfg.enable_camera;
-    scfg.auto_frame_enabled = effective_framing.enabled;
-    scfg.reactions_enabled = models.reactions_active;
-    scfg.virtual_camera_enabled = cfg.virtual_cam;
-    Watermark watermark;
-    if (cfg.watermark) {
-        watermark = make_watermark(distribution_name());
-        scfg.watermark_svg = ofe::watermark_svg(watermark);
-    }
-
+    const Watermark watermark = cfg.watermark ? make_watermark(distribution_name()) : Watermark{};
     ObsServer server;
     bool server_started = false;
     {
         ScopedStopSignalMask sig_mask;
-        server_started = server.start(scfg, err);
+        server_started = server.start(
+            make_server_config(cfg, effective_framing, models.reactions_active, watermark), err);
     }
     if (!server_started) {
         if (stop_requested()) {
@@ -663,20 +681,11 @@ int run_live_session(const AppConfig& cfg,
     std::unique_ptr<VirtualCamera> virtual_cam;
     if (cfg.virtual_cam) {
         const OverlayConfig overlay_cfg{cfg.virtual_cam_reactions && models.reactions_active,
-                                        cfg.virtual_cam_emotion, std::move(watermark)};
+                                        cfg.virtual_cam_emotion, watermark};
         if (overlay_cfg.any()) {
             overlay = std::make_unique<OverlayRenderer>(overlay_cfg);
         }
-        virtual_cam = std::make_unique<VirtualCamera>(
-            make_v4l2_output_device({
-                cfg.virtual_cam_device,
-                device_path,
-                cfg.virtual_cam_name.empty()
-                    ? default_virtual_camera_name(v4l2_card_name(device_path))
-                    : cfg.virtual_cam_name,
-            }),
-            camera.fps(),
-            overlay.get());
+        virtual_cam = make_virtual_camera(cfg, device_path, camera.fps(), overlay.get());
         // Best-effort: failure is logged and retried, so the session always continues.
         (void)virtual_cam->start(out_w, out_h, steady_now_ms());
     }
@@ -699,12 +708,7 @@ int run_live_session(const AppConfig& cfg,
         video_worker.set_filter(make_video_filter(remover, sharpener.get()));
     }
     if (cfg.video_output_enabled()) {
-        bool worker_started = false;
-        {
-            ScopedStopSignalMask sig_mask;
-            worker_started = video_worker.start(&server, out_w, out_h, cfg.jpeg_quality, virtual_cam.get());
-        }
-        if (!worker_started) {
+        if (!start_video_worker(video_worker, server, out_w, out_h, cfg.jpeg_quality, virtual_cam.get())) {
             if (stop_requested()) {
                 return 0;
             }
