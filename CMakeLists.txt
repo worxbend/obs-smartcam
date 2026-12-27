@@ -234,7 +234,9 @@ target_compile_options(obs_smartcam_vision PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
 # Everything of the application except main(), so that tests can link it.
 add_library(obs_smartcam_app STATIC
     src/app_runtime.cpp
+    src/device_select.cpp
     src/live_session.cpp
+    src/models_dir.cpp
 )
 target_include_directories(obs_smartcam_app PUBLIC src)
 target_link_libraries(obs_smartcam_app PUBLIC obs_smartcam_core obs_smartcam_capture obs_smartcam_vision Threads::Threads)
@@ -380,7 +382,7 @@ smartcam_add_test(live_session_test
 )
 target_link_options(live_session_test PRIVATE ${SMARTCAM_FAKE_V4L2_LINK_FLAGS})
 smartcam_add_test(main_cli_test
-    LIBS obs_smartcam_capture
+    LIBS obs_smartcam_app
     DEFS SMARTCAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
     DEPENDS obs-smartcam
     ARGS $<TARGET_FILE:obs-smartcam>

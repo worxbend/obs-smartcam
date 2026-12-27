@@ -1,5 +1,7 @@
 #include "capture/jpeg_encoder.hpp"
 #include "cli_runtime.hpp"
+#include "device_select.hpp"
+#include "models_dir.hpp"
 #include "test_hands.hpp"
 #include "test_http_helpers.hpp"
 #include "test_process.hpp"
