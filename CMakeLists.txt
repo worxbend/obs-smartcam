@@ -377,6 +377,9 @@ smartcam_add_test(app_config_test
     LIBS obs_smartcam_core
     LABELS core cli tsan_safe
 )
+smartcam_add_test(detect_util_test
+    LABELS vision unit
+)
 smartcam_add_test(vision_test
     LIBS obs_smartcam_capture obs_smartcam_vision
     DEFS SMARTCAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"

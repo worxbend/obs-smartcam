@@ -1,4 +1,5 @@
 #include "vision/face_detector.hpp"
+#include "vision/detect_util.hpp"
 #include "vision/gpu_failover.hpp"
 #include "vision/ncnn_loader.hpp"
 
@@ -177,30 +178,6 @@ void decode_scrfd_stride(const ScrfdOutput& out, float prob_thres, std::vector<F
     }
 }
 
-float iou(const FaceBox& a, const FaceBox& b) {
-    const double xx1 = std::max(static_cast<double>(a.x1), static_cast<double>(b.x1));
-    const double yy1 = std::max(static_cast<double>(a.y1), static_cast<double>(b.y1));
-    const double xx2 = std::min(static_cast<double>(a.x2), static_cast<double>(b.x2));
-    const double yy2 = std::min(static_cast<double>(a.y2), static_cast<double>(b.y2));
-    const double w = xx2 - xx1 + 1.0;
-    const double h = yy2 - yy1 + 1.0;
-    if (!(w > 0.0) || !(h > 0.0)) {
-        return 0.0f;
-    }
-    const double inter = w * h;
-    const double aw = std::max(0.0, static_cast<double>(a.x2) - static_cast<double>(a.x1) + 1.0);
-    const double ah = std::max(0.0, static_cast<double>(a.y2) - static_cast<double>(a.y1) + 1.0);
-    const double bw = std::max(0.0, static_cast<double>(b.x2) - static_cast<double>(b.x1) + 1.0);
-    const double bh = std::max(0.0, static_cast<double>(b.y2) - static_cast<double>(b.y1) + 1.0);
-    const double area_a = aw * ah;
-    const double area_b = bw * bh;
-    const double denom = area_a + area_b - inter;
-    if (!std::isfinite(inter) || !std::isfinite(denom) || !(denom > 0.0)) {
-        return 0.0f;
-    }
-    return static_cast<float>(inter / denom);
-}
-
 std::vector<FaceBox> nms(std::vector<FaceBox>& candidates, float nms_thres) {
     if (!std::isfinite(nms_thres)) return {};
     std::erase_if(candidates, [](const FaceBox& box) { return !is_finite_face_box(box); });
@@ -214,21 +191,9 @@ std::vector<FaceBox> nms(std::vector<FaceBox>& candidates, float nms_thres) {
         std::sort(candidates.begin(), candidates.end(), score_desc);
     }
 
-    std::vector<FaceBox> kept;
-    kept.reserve(std::min<size_t>(candidates.size(), 32));
-    for (const auto& c : candidates) {
-        bool suppressed = false;
-        for (const auto& k : kept) {
-            if (iou(c, k) > nms_thres) {
-                suppressed = true;
-                break;
-            }
-        }
-        if (!suppressed) {
-            kept.push_back(c);
-        }
-    }
-    return kept;
+    return keep_separate_boxes(candidates, candidates.size(), [nms_thres](const FaceBox& a, const FaceBox& b) {
+        return faces_overlap(a, b, nms_thres);
+    });
 }
 
 } // namespace
@@ -394,18 +359,7 @@ std::vector<FaceBox> FaceDetector::detect_rgb(const uint8_t* rgb, int width, int
 
 std::vector<FaceBox> FaceDetector::detect_scrfd(const uint8_t* rgb, int width, int height,
                                                 float conf_thres, float nms_thres) const {
-    int w = width;
-    int h = height;
-    float scale = 1.0f;
-    if (w > h) {
-        scale = static_cast<float>(scrfd_target_size_) / static_cast<float>(w);
-        w = scrfd_target_size_;
-        h = std::max(1, static_cast<int>(h * scale));
-    } else {
-        scale = static_cast<float>(scrfd_target_size_) / static_cast<float>(h);
-        h = scrfd_target_size_;
-        w = std::max(1, static_cast<int>(w * scale));
-    }
+    const auto [w, h, scale] = fit_long_side(width, height, scrfd_target_size_);
 
     ncnn::Mat in = ncnn_from_pixels_resize_c3(rgb, ncnn::Mat::PIXEL_RGB, width, height, w, h);
     if (in.empty()) return {};
