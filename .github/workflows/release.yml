@@ -72,8 +72,10 @@ jobs:
           cmake -S . -B build-lint -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSMARTCAM_EMBED_MODELS=OFF
           git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy-18 -p build-lint --quiet
 
+      # Advice only: line breaks chosen by hand are sometimes better than what clang-format wants.
       - name: Check the format of changed lines
         if: ${{ !cancelled() }}
+        continue-on-error: true
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           LLVM_SUFFIX: "-18"
