@@ -449,11 +449,9 @@ ObsServer::HttpReadStatus ObsServer::read_http_request(int client_fd, std::strin
     out.clear();
     out.reserve(1024);
 
-    constexpr auto kFirstByteTimeout = std::chrono::milliseconds(500);
-    constexpr auto kTotalTimeout = std::chrono::milliseconds(2000);
     const auto start = std::chrono::steady_clock::now();
-    const auto first_byte_deadline = start + kFirstByteTimeout;
-    const auto total_deadline = start + kTotalTimeout;
+    const auto first_byte_deadline = start + cfg_.first_byte_timeout;
+    const auto total_deadline = start + cfg_.request_timeout;
 
     char chunk[1024];
     while (running_.load(std::memory_order_acquire)) {
@@ -661,7 +659,7 @@ ObsServer::RouteOutcome ObsServer::handle_snapshot_route(int fd, const HttpReque
         return RouteOutcome::Responded;
     }
 
-    const auto jpg = mjpeg_.wait_snapshot();
+    const auto jpg = mjpeg_.wait_snapshot(cfg_.snapshot_timeout);
     if (!running_.load(std::memory_order_acquire)) {
         return RouteOutcome::Responded;
     }

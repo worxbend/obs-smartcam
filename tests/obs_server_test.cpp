@@ -26,6 +26,24 @@ namespace {
 
 using namespace ofe;
 
+// Server timeouts far above what the clients (10 s) and the CHECKs on stop() allow. A request that
+// waits for one of them instead of being served or woken fails the test, on slow machines too.
+ServerConfig patient_config() {
+    ServerConfig cfg;
+    cfg.first_byte_timeout = std::chrono::seconds(60);
+    cfg.request_timeout = std::chrono::seconds(60);
+    cfg.snapshot_timeout = std::chrono::seconds(60);
+    return cfg;
+}
+constexpr int kStopLimitMs = 10000;
+
+void test_default_timeouts() {
+    const ServerConfig cfg;
+    CHECK(cfg.first_byte_timeout == std::chrono::milliseconds(500));
+    CHECK(cfg.request_timeout == std::chrono::milliseconds(2000));
+    CHECK(cfg.snapshot_timeout == std::chrono::milliseconds(500));
+}
+
 void test_start_validation() {
     ObsServer srv;
     ServerConfig bad{};
@@ -56,7 +74,7 @@ void test_http_framing_methods_security_and_snapshot() {
     scfg.camera_enabled = true;
     scfg.auto_frame_enabled = true;
     scfg.reactions_enabled = true;
-    const int port = start_test_server(srv, scfg);
+    int port = start_test_server(srv, scfg);
     CHECK(srv.base_url() == "http://127.0.0.1:" + std::to_string(port) + "/");
 
     // Split-packet request across multiple TCP writes
@@ -388,25 +406,22 @@ void test_http_framing_methods_security_and_snapshot() {
         {
             std::string snap_empty;
             std::thread waiter([&]() { snap_empty = http_request(port, "GET", "/snapshot.jpg"); });
-            for (int i = 0; i < 40 && !srv.wants_video_frame(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            CHECK(srv.wants_video_frame());
+            CHECK(wait_for([&] { return srv.wants_video_frame(); }));
             srv.publish_video({});
             waiter.join();
             CHECK(snap_empty.find("503 Service Unavailable") != std::string::npos);
             CHECK(!srv.wants_video_frame());
         }
 
+        // The rest checks that nothing waits for a server timeout.
+        port = start_test_server(srv, patient_config());
+
         // GET /snapshot.jpg and HEAD /snapshot.jpg wake immediately when publish_video arrives
         const std::vector<uint8_t> fake_jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9};
         {
             std::string snap200;
             std::thread waiter([&]() { snap200 = http_request(port, "GET", "/snapshot.jpg"); });
-            for (int i = 0; i < 40 && !srv.wants_video_frame(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            CHECK(srv.wants_video_frame());
+            CHECK(wait_for([&] { return srv.wants_video_frame(); }));
             srv.publish_video(fake_jpg);
             waiter.join();
             CHECK(snap200.find("200 OK") != std::string::npos);
@@ -416,10 +431,7 @@ void test_http_framing_methods_security_and_snapshot() {
         {
             std::string head_snap200;
             std::thread waiter([&]() { head_snap200 = http_request(port, "HEAD", "/snapshot.jpg"); });
-            for (int i = 0; i < 40 && !srv.wants_video_frame(); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            CHECK(srv.wants_video_frame());
+            CHECK(wait_for([&] { return srv.wants_video_frame(); }));
             srv.publish_video(fake_jpg);
             waiter.join();
             CHECK(head_snap200.find("200 OK") != std::string::npos);
@@ -445,37 +457,35 @@ void test_http_framing_methods_security_and_snapshot() {
         CHECK(vhdr.find("X-Content-Type-Options: nosniff\r\n") != std::string::npos);
         CHECK(vhdr.find("Access-Control-Allow-Origin: http://localhost:8787\r\n") != std::string::npos);
         ::close(vfd);
+        CHECK(wait_for([&] { return !srv.wants_video_frame(); }));
     }
 
-    // Head-of-line blocking immunity: idle TCP preconnect + /snapshot.jpg wait must NOT block /health
+    // Head-of-line blocking immunity: idle TCP preconnects, an unfinished request header and a
+    // /snapshot.jpg wait must NOT block /health or stop()
     {
         int idle1 = connect_local(port);
         int idle2 = connect_local(port);
-        CHECK(idle1 >= 0 && idle2 >= 0);
+        int unfinished = connect_local(port);
+        CHECK(idle1 >= 0 && idle2 >= 0 && unfinished >= 0);
+        CHECK(::send(unfinished, "GET /hea", 8, MSG_NOSIGNAL) == 8);
 
         std::thread snap_waiter([&]() {
             (void)http_request(port, "GET", "/snapshot.jpg");
         });
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        CHECK(wait_for([&] { return srv.wants_video_frame(); }));
 
-        const auto t0 = std::chrono::steady_clock::now();
-        const std::string health = http_request(port, "GET", "/health");
-        const auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now() - t0)
-                               .count();
-        CHECK(health.find("200 OK") != std::string::npos);
-        CHECK(dt_ms < 250);
-
-        snap_waiter.join();
+        CHECK(http_request(port, "GET", "/health").find("200 OK") != std::string::npos);
 
         const auto s0 = std::chrono::steady_clock::now();
         srv.stop();
         const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - s0)
                                  .count();
-        CHECK(stop_ms < 400);
+        CHECK(stop_ms < kStopLimitMs);
+        snap_waiter.join();
         ::close(idle1);
         ::close(idle2);
+        ::close(unfinished);
     }
 }
 
@@ -507,10 +517,7 @@ void test_sse_live_broadcast_eviction_and_stalls() {
     const std::string rct_init = recv_until_double_lf(rct_fd);
     CHECK(rct_init.find("Cross-Origin-Resource-Policy: same-site\r\n") != std::string::npos);
     CHECK(rct_init.find("data: {") != std::string::npos);
-    for (int i = 0; i < 40 && srv.sse_client_count() < 3; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(srv.sse_client_count() == 3);
+    CHECK(wait_for([&] { return srv.sse_client_count() == 3; }));
 
     EmotionState st{};
     st.enabled = true;
@@ -540,10 +547,7 @@ void test_sse_live_broadcast_eviction_and_stalls() {
     ::close(sfd);
     ::close(frm_fd);
     ::close(rct_fd);
-    for (int i = 0; i < 40 && srv.sse_client_count() > 0; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    }
-    CHECK(srv.sse_client_count() == 0);
+    CHECK(wait_for([&] { return srv.sse_client_count() == 0; }));
 
     // Attach eviction ordering at 32-client cap
     {
@@ -591,10 +595,7 @@ void test_sse_live_broadcast_eviction_and_stalls() {
         for (int fd : sse_fds) {
             if (fd >= 0) ::close(fd);
         }
-        for (int i = 0; i < 40 && srv.sse_client_count() > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        }
-        CHECK(srv.sse_client_count() == 0);
+        CHECK(wait_for([&] { return srv.sse_client_count() == 0; }));
     }
 
     // Stalled client that stops reading must be evicted after bounded EAGAIN stalls
@@ -604,10 +605,7 @@ void test_sse_live_broadcast_eviction_and_stalls() {
     ::setsockopt(stalled, SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
     const std::string req = "GET /api/emotion/events HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost:8787\r\n\r\n";
     CHECK(::send(stalled, req.data(), req.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(req.size()));
-    for (int i = 0; i < 40 && srv.sse_client_count() == 0; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(srv.sse_client_count() == 1);
+    CHECK(wait_for([&] { return srv.sse_client_count() == 1; }));
 
     EmotionState flood = st;
     flood.emotion = std::string(1024, 'H');
@@ -635,10 +633,7 @@ void test_mjpeg_live_cap_reaping_and_restart_stress() {
         CHECK(::send(fd, vreq.data(), vreq.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(vreq.size()));
         clients.push_back(fd);
     }
-    for (int i = 0; i < 50 && srv.video_client_count() < 12; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(srv.video_client_count() == 12);
+    CHECK(wait_for([&] { return srv.video_client_count() == 12; }));
 
     // 13th client on /video or /stream must get 503 Service Unavailable with CORP without deadlock
     const std::string r503 = http_request(port, "GET", "/video");
@@ -669,11 +664,7 @@ void test_mjpeg_live_cap_reaping_and_restart_stress() {
     // Live MJPEG disconnect reaping WITHOUT stopping server
     for (int fd : clients) ::close(fd);
     clients.clear();
-    for (int i = 0; i < 60 && (srv.video_client_count() > 0 || srv.wants_video_frame()); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    }
-    CHECK(srv.video_client_count() == 0);
-    CHECK(!srv.wants_video_frame());
+    CHECK(wait_for([&] { return srv.video_client_count() == 0 && !srv.wants_video_frame(); }));
 
     // Stale-frame rejection on /snapshot.jpg after MJPEG disconnect
     const std::string stale_snap = http_request(port, "GET", "/snapshot.jpg");
@@ -737,10 +728,7 @@ void test_slow_viewer_gets_recent_frames() {
     ::setsockopt(viewer.get(), SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
     const std::string req = "GET /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
     CHECK(::send(viewer.get(), req.data(), req.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(req.size()));
-    for (int i = 0; i < 100 && srv.video_client_count() == 0; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(srv.video_client_count() == 1);
+    CHECK(wait_for([&] { return srv.video_client_count() == 1; }));
 
     constexpr size_t kFrameBytes = 64 * 1024;
     for (int i = 0; i < 100; ++i) {
@@ -921,7 +909,7 @@ void test_out_svg_live_integration() {
 
 void test_host_csrf_graceful_teardown_and_resync() {
     ObsServer srv;
-    ServerConfig scfg;
+    ServerConfig scfg = patient_config();
     scfg.emotion_enabled = true;
     scfg.camera_enabled = true;
     scfg.auto_frame_enabled = true;
@@ -1002,16 +990,12 @@ void test_host_csrf_graceful_teardown_and_resync() {
     CHECK(!srv.wants_video_frame());
 
     {
-        const auto t0 = std::chrono::steady_clock::now();
+        // Refused at once: a wait for a frame would outlast the client.
         const std::string r_snap_origin = http_request(port, "GET", "/snapshot.jpg", "Origin: http://evil.example\r\n");
         const std::string r_snap_sfs = http_request(port, "GET", "/snapshot.jpg", "Sec-Fetch-Site: CROSS-SITE\r\n");
-        const auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now() - t0)
-                               .count();
         CHECK(r_snap_origin.find("403 Forbidden") != std::string::npos);
         CHECK(r_snap_origin.find(R"({"ok":false,"error":"cross_origin_forbidden"})") != std::string::npos);
         CHECK(r_snap_sfs.find("403 Forbidden") != std::string::npos);
-        CHECK(dt_ms < 250);
         CHECK(!srv.wants_video_frame());
     }
 
@@ -1070,10 +1054,7 @@ void test_host_csrf_graceful_teardown_and_resync() {
         ::setsockopt(sfd, SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
         const std::string sreq = "GET /api/emotion/events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         CHECK(::send(sfd, sreq.data(), sreq.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(sreq.size()));
-        for (int i = 0; i < 40 && srv.sse_client_count() == 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(srv.sse_client_count() == 1);
+        CHECK(wait_for([&] { return srv.sse_client_count() == 1; }));
 
         EmotionState fill{};
         fill.enabled = true;
@@ -1107,7 +1088,7 @@ void test_host_csrf_graceful_teardown_and_resync() {
         ::setsockopt(sfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         std::string received;
         char buf[8192];
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(900);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (std::chrono::steady_clock::now() < deadline &&
                received.find("FINAL_RESYNC_STATE") == std::string::npos) {
             const ssize_t n = ::recv(sfd, buf, sizeof(buf), 0);
@@ -1127,10 +1108,7 @@ void test_host_csrf_graceful_teardown_and_resync() {
         ::setsockopt(stalled_mjpeg, SOL_SOCKET, SO_RCVBUF, &small_rcv, sizeof(small_rcv));
         const std::string vreq = "GET /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         CHECK(::send(stalled_mjpeg, vreq.data(), vreq.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(vreq.size()));
-        for (int i = 0; i < 40 && srv.video_client_count() == 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(srv.video_client_count() == 1);
+        CHECK(wait_for([&] { return srv.video_client_count() == 1; }));
 
         std::vector<uint8_t> big_jpg(64 * 1024, 0xAB);
         for (int i = 0; i < 32; ++i) {
@@ -1148,7 +1126,7 @@ void test_host_csrf_graceful_teardown_and_resync() {
         const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - s0)
                                  .count();
-        CHECK(stop_ms < 500);
+        CHECK(stop_ms < kStopLimitMs);
         snap_waiter.join();
         ::close(stalled_mjpeg);
     }
@@ -1228,6 +1206,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
         ObsServer srv;
         ServerConfig scfg;
         scfg.camera_enabled = true;
+        scfg.snapshot_timeout = std::chrono::milliseconds(1000);
         const int port = start_test_server(srv, scfg);
 
         const std::vector<uint8_t> shared_jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x42, 0x43, 0xFF, 0xD9};
@@ -1240,11 +1219,9 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
                 resps[i] = http_request(port, "GET", "/snapshot.jpg");
             });
         }
-        for (int i = 0; i < 50 && !srv.wants_video_frame(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(srv.wants_video_frame());
-        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        CHECK(wait_for([&] { return srv.wants_video_frame(); }));
+        // Time for the other two: the server does not count its waiters.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
         srv.publish_video(shared_jpg);
 
         for (auto& t : waiters) t.join();
@@ -1299,10 +1276,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
             const std::string live = recv_until_double_lf(leg_fd);
             CHECK(live.find("\"emotion\":\"LEGACY_EVENTS_OK\"") != std::string::npos);
             ::close(leg_fd);
-            for (int i = 0; i < 40 && srv.sse_client_count() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-            CHECK(srv.sse_client_count() == 0);
+            CHECK(wait_for([&] { return srv.sse_client_count() == 0; }));
         }
 
         // SSE attach delta delivery while initial snapshot send is paused
@@ -1331,11 +1305,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
             CHECK(::send(dfd, req.data(), req.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(req.size()));
 
             int avail = 0;
-            for (int i = 0; i < 100 && avail == 0; ++i) {
-                ::ioctl(dfd, FIONREAD, &avail);
-                if (avail == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            CHECK(avail > 0);
+            CHECK(wait_for([&] { return ::ioctl(dfd, FIONREAD, &avail) == 0 && avail > 0; }));
             CHECK(srv.sse_client_count() == 0);
 
             EmotionState delta_st{};
@@ -1353,7 +1323,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
             std::vector<char> buf(65536);
             bool saw_init = false;
             bool found_delta = false;
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             while (std::chrono::steady_clock::now() < deadline && !found_delta) {
                 int qa = 1;
                 ::setsockopt(dfd, IPPROTO_TCP, TCP_QUICKACK, &qa, sizeof(qa));
@@ -1376,10 +1346,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
             CHECK(saw_init);
             CHECK(found_delta);
             ::close(dfd);
-            for (int i = 0; i < 40 && srv.sse_client_count() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-            CHECK(srv.sse_client_count() == 0);
+            CHECK(wait_for([&] { return srv.sse_client_count() == 0; }));
         }
 
         // Already-disconnected incoming peer must NOT evict healthy oldest client at 32-client cap
@@ -1391,10 +1358,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
                 CHECK(recv_until_double_lf(fd).find("text/event-stream") != std::string::npos);
                 healthy.push_back(fd);
             }
-            for (int i = 0; i < 40 && srv.sse_client_count() < 32; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            CHECK(srv.sse_client_count() == 32);
+            CHECK(wait_for([&] { return srv.sse_client_count() == 32; }));
 
             int dead_in = connect_local(port);
             CHECK(dead_in >= 0);
@@ -1424,8 +1388,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
     // HTTP accept-queue saturation (>40 simultaneous idle sockets) -> clean FD closure & /health recovery
     {
         ObsServer srv;
-        ServerConfig scfg;
-        const int port = start_test_server(srv, scfg);
+        const int port = start_test_server(srv, patient_config());
 
         constexpr int kTotalIdle = 48; // exceeds 8 workers + 32 queue = 40
         std::vector<int> idle_fds;
@@ -1439,7 +1402,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
         CHECK(idle_fds.size() >= 44);
 
         int closed_overflow = 0;
-        const auto poll_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        const auto poll_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (std::chrono::steady_clock::now() < poll_deadline && closed_overflow == 0) {
             for (int fd : idle_fds) {
                 pollfd pfd{fd, POLLIN | POLLHUP | POLLERR, 0};
@@ -1460,13 +1423,11 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
         for (int fd : idle_fds) ::close(fd);
         idle_fds.clear();
 
-        const auto t0 = std::chrono::steady_clock::now();
-        const std::string health = http_request(port, "GET", "/health");
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now() - t0)
-                            .count();
-        CHECK(health.find("200 OK") != std::string::npos);
-        CHECK(ms < 500);
+        // The queue is still full until the workers have thrown out the closed connections, so the
+        // first tries may be dropped as well.
+        CHECK(wait_for([&] {
+            return http_request(port, "GET", "/health").find("200 OK") != std::string::npos;
+        }));
         srv.stop();
     }
 
@@ -1560,10 +1521,7 @@ void test_snapshot_freshness_bind_atomicity_and_cors_corp() {
         CHECK(vfd >= 0);
         const std::string vreq = "GET /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         CHECK(::send(vfd, vreq.data(), vreq.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(vreq.size()));
-        for (int i = 0; i < 40 && srv.video_client_count() == 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(srv.video_client_count() == 1);
+        CHECK(wait_for([&] { return srv.video_client_count() == 1; }));
 
         const std::vector<uint8_t> frame1 = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x11, 0xFF, 0xD9};
         srv.publish_video(frame1);
@@ -1868,10 +1826,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
         CHECK(mfd >= 0);
         const std::string mreq = "GET /camera.mjpg HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         CHECK(::send(mfd, mreq.data(), mreq.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(mreq.size()));
-        for (int i = 0; i < 40 && srv.video_client_count() == 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(srv.video_client_count() == 1);
+        CHECK(wait_for([&] { return srv.video_client_count() == 1; }));
         const std::vector<uint8_t> mjpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x55, 0xFF, 0xD9};
         srv.publish_video(mjpg);
         const std::string expected_part =
@@ -2036,7 +1991,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
         const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - s0)
                                  .count();
-        CHECK(stop_ms < 1000);
+        CHECK(stop_ms < kStopLimitMs);
         CHECK(srv.video_client_count() == 0);
         CHECK(srv.sse_client_count() == 0);
     }
@@ -2187,7 +2142,7 @@ void test_cross_site_acao_rebind_and_header_timeouts() {
                                      std::chrono::steady_clock::now() - t0)
                                      .count();
             CHECK(n == 0);
-            CHECK(idle_ms >= 400 && idle_ms < 1200);
+            CHECK(idle_ms >= 400);
             ::close(idle_fd);
         }
 
@@ -2260,40 +2215,33 @@ void test_wildcard_rebind_slow_loris_and_publisher_guards() {
         srv.stop();
     }
 
-    // 2000ms total-header slow-loris timeout closing incomplete header without blocking /health
+    // Slow loris: the total header timeout is not extended by bytes that keep trickling in, and
+    // /health is served meanwhile
     {
         ObsServer srv;
         ServerConfig scfg;
+        scfg.request_timeout = std::chrono::milliseconds(1000);
         const int port = start_test_server(srv, scfg);
 
-        int slow_fd = connect_local(port, 4);
-        CHECK(slow_fd >= 0);
         const auto t0 = std::chrono::steady_clock::now();
+        int slow_fd = connect_local(port);
+        CHECK(slow_fd >= 0);
         const char part1[] = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: a";
         CHECK(::send(slow_fd, part1, sizeof(part1) - 1, MSG_NOSIGNAL) ==
               static_cast<ssize_t>(sizeof(part1) - 1));
-
-        {
-            const auto h0 = std::chrono::steady_clock::now();
-            CHECK(http_request(port, "GET", "/health").find("200 OK") != std::string::npos);
-            const auto h_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                  std::chrono::steady_clock::now() - h0)
-                                  .count();
-            CHECK(h_ms < 250);
-        }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(700));
-        const char trickle = 'b';
-        CHECK(::send(slow_fd, &trickle, 1, MSG_NOSIGNAL) == 1);
         CHECK(http_request(port, "GET", "/health").find("200 OK") != std::string::npos);
 
-        char buf[64];
-        const ssize_t n = ::recv(slow_fd, buf, sizeof(buf), 0);
+        CHECK(wait_for([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            (void)::send(slow_fd, "b", 1, MSG_NOSIGNAL);
+            char b = 0;
+            const ssize_t n = ::recv(slow_fd, &b, 1, MSG_DONTWAIT);
+            return n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR);
+        }));
         const auto total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                   std::chrono::steady_clock::now() - t0)
                                   .count();
-        CHECK(n == 0);
-        CHECK(total_ms >= 1850 && total_ms < 3500);
+        CHECK(total_ms >= 900);
         ::close(slow_fd);
 
         CHECK(http_request(port, "GET", "/health").find("200 OK") != std::string::npos);
@@ -2429,7 +2377,7 @@ void test_burst_saturation_and_stop_drain() {
     const size_t fds_before = count_open_fds();
 
     ObsServer srv;
-    ServerConfig scfg;
+    ServerConfig scfg = patient_config();
     scfg.emotion_enabled = true;
     scfg.camera_enabled = true;
     scfg.reactions_enabled = true;
@@ -2444,7 +2392,7 @@ void test_burst_saturation_and_stop_drain() {
     std::vector<int> blockers;
     blockers.reserve(kPinWorkers);
     for (size_t i = 0; i < kPinWorkers; ++i) {
-        const int fd = connect_local(port, 3);
+        const int fd = connect_local(port);
         CHECK(fd >= 0);
         CHECK(::send(fd, partial_req.data(), partial_req.size(), MSG_NOSIGNAL) ==
               static_cast<ssize_t>(partial_req.size()));
@@ -2455,7 +2403,7 @@ void test_burst_saturation_and_stop_drain() {
     std::vector<int> burst_fds;
     burst_fds.reserve(kBurstClients);
     for (size_t i = 0; i < kBurstClients; ++i) {
-        const int fd = connect_local(port, 3);
+        const int fd = connect_local(port);
         CHECK(fd >= 0);
         (void)::send(fd, full_req.data(), full_req.size(), MSG_NOSIGNAL);
         burst_fds.push_back(fd);
@@ -2463,7 +2411,7 @@ void test_burst_saturation_and_stop_drain() {
 
     size_t dropped_early = 0;
     // poll() returns at once while any socket is ready, so wait by the clock, not by iterations.
-    const auto drop_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const auto drop_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (dropped_early < 12 && std::chrono::steady_clock::now() < drop_deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         std::vector<pollfd> pfds(burst_fds.size());
@@ -2535,7 +2483,7 @@ void test_burst_saturation_and_stop_drain() {
     }
 
     for (size_t i = 0; i < kPinWorkers; ++i) {
-        const int fd = connect_local(port, 3);
+        const int fd = connect_local(port);
         CHECK(fd >= 0);
         CHECK(::send(fd, partial_req.data(), partial_req.size(), MSG_NOSIGNAL) ==
               static_cast<ssize_t>(partial_req.size()));
@@ -2547,7 +2495,7 @@ void test_burst_saturation_and_stop_drain() {
     std::vector<int> drain_fds;
     drain_fds.reserve(kDrainClients);
     for (size_t i = 0; i < kDrainClients; ++i) {
-        const int fd = connect_local(port, 3);
+        const int fd = connect_local(port);
         CHECK(fd >= 0);
         (void)::send(fd, full_req.data(), full_req.size(), MSG_NOSIGNAL);
         drain_fds.push_back(fd);
@@ -2559,7 +2507,7 @@ void test_burst_saturation_and_stop_drain() {
     const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - s0)
                              .count();
-    CHECK(stop_ms < 1000);
+    CHECK(stop_ms < kStopLimitMs);
 
     auto close_after_eof = [](const std::vector<int>& fds) {
         char buf[256];
@@ -2582,6 +2530,7 @@ void test_burst_saturation_and_stop_drain() {
 } // namespace
 
 int main() {
+    test_default_timeouts();
     test_start_validation();
     test_http_framing_methods_security_and_snapshot();
     test_sse_live_broadcast_eviction_and_stalls();

@@ -19,7 +19,8 @@
 
 namespace test_http {
 
-inline int connect_local(int port, int timeout_sec = 2) {
+// The timeout is only reached when something is broken, so it is generous for loaded machines.
+inline int connect_local(int port, int timeout_sec = 10) {
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     timeval tv{};

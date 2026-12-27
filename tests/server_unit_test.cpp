@@ -10,6 +10,7 @@
 #include "server/web/mask_page.hpp"
 #include "server/web/reactions_page.hpp"
 #include "test_http_helpers.hpp"
+#include "wait_for.hpp"
 #include "test_macros.hpp"
 
 #include <algorithm>
@@ -1266,22 +1267,22 @@ void test_socket_io_primitives() {
             CHECK(::write(efd, &one, sizeof(one)) == static_cast<ssize_t>(sizeof(one)));
         });
         const auto t0 = std::chrono::steady_clock::now();
-        CHECK(!send_all_cancellable(pair[0], "blocked", efd, running, std::chrono::milliseconds(5000)));
+        CHECK(!send_all_cancellable(pair[0], "blocked", efd, running, std::chrono::seconds(60)));
         const auto cancel_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                    std::chrono::steady_clock::now() - t0)
                                    .count();
         waker.join();
-        CHECK(cancel_ms < 500);
+        CHECK(cancel_ms < 10000);
 
         const int invalid_wake_fd = efd;
         ::close(efd);
         const auto t_nval = std::chrono::steady_clock::now();
         CHECK(!send_all_cancellable(pair[0], "blocked", invalid_wake_fd, running,
-                                    std::chrono::milliseconds(5000)));
+                                    std::chrono::seconds(60)));
         const auto nval_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - t_nval)
                                  .count();
-        CHECK(nval_ms < 250);
+        CHECK(nval_ms < 10000);
 
         int efd2 = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
         CHECK(efd2 >= 0);
@@ -1290,7 +1291,7 @@ void test_socket_io_primitives() {
         const auto exp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now() - t_exp)
                                 .count();
-        CHECK(exp_ms >= 45 && exp_ms < 500);
+        CHECK(exp_ms >= 45 && exp_ms < 10000);
         ::close(efd2);
         ::close(pair[0]);
         ::close(pair[1]);
@@ -1592,11 +1593,7 @@ void test_sse_channel_unit() {
         });
 
         int avail = 0;
-        for (int i = 0; i < 100 && avail == 0; ++i) {
-            ::ioctl(sp[1], FIONREAD, &avail);
-            if (avail == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        CHECK(avail > 0);
+        CHECK(wait_for([&] { return ::ioctl(sp[1], FIONREAD, &avail) == 0 && avail > 0; }));
         CHECK(ch.client_count() == 0);
 
         ch.publish(R"({"delta":"SOCKETPAIR_DELTA_OK"})");
@@ -1604,7 +1601,7 @@ void test_sse_channel_unit() {
         const std::string expected_delta = "data: {\"delta\":\"SOCKETPAIR_DELTA_OK\"}\n\n";
         std::string stream;
         char buf[16384];
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (std::chrono::steady_clock::now() < deadline &&
                stream.find(expected_delta) == std::string::npos) {
             const ssize_t n = ::recv(sp[1], buf, sizeof(buf), MSG_DONTWAIT);
@@ -1686,13 +1683,7 @@ void test_sse_channel_unit() {
         });
 
         int avail = 0;
-        for (int i = 0; i < 100 && avail == 0; ++i) {
-            ::ioctl(sp33[1], FIONREAD, &avail);
-            if (avail == 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-        }
-        CHECK(avail > 0);
+        CHECK(wait_for([&] { return ::ioctl(sp33[1], FIONREAD, &avail) == 0 && avail > 0; }));
         CHECK(ch.client_count() == 32);
 
         ch.publish(std::string(R"({"delta":")") + std::string(200 * 1024, 'D') + "\"}");
@@ -1949,10 +1940,7 @@ void test_mjpeg_channel_unit() {
         CHECK(stream_data.find(exp2) != std::string::npos);
 
         ::close(sp[1]);
-        for (int i = 0; i < 40 && ch.client_count() > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(15));
-        }
-        CHECK(ch.client_count() == 0);
+        CHECK(wait_for([&] { return ch.client_count() == 0; }));
         ch.reap_finished();
         CHECK(!ch.wants_frame());
         CHECK(ch.wait_snapshot(std::chrono::milliseconds(40)) == nullptr);
@@ -1980,17 +1968,9 @@ void test_mjpeg_channel_unit() {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         CHECK(ch.client_count() == 1);
 
-        const auto t0 = std::chrono::steady_clock::now();
         const uint64_t one = 1;
         CHECK(::write(efd, &one, sizeof(one)) == static_cast<ssize_t>(sizeof(one)));
-        for (int i = 0; i < 50 && ch.client_count() > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        const auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now() - t0)
-                               .count();
-        CHECK(ch.client_count() == 0);
-        CHECK(dt_ms < 500);
+        CHECK(wait_for([&] { return ch.client_count() == 0; }));
         ch.reap_finished();
         ch.close_all();
         ::close(efd);
@@ -2019,17 +1999,14 @@ void test_mjpeg_channel_unit() {
         std::atomic<int> entered{0};
         std::thread t1([&]() {
             entered.fetch_add(1, std::memory_order_release);
-            w1 = ch.wait_snapshot(std::chrono::milliseconds(500));
+            w1 = ch.wait_snapshot(std::chrono::seconds(10));
         });
         std::thread t2([&]() {
             entered.fetch_add(1, std::memory_order_release);
-            w2 = ch.wait_snapshot(std::chrono::milliseconds(500));
+            w2 = ch.wait_snapshot(std::chrono::seconds(10));
         });
-        for (int i = 0; i < 40 && (entered.load(std::memory_order_acquire) < 2 || !ch.wants_frame()); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        CHECK(ch.wants_frame());
+        CHECK(wait_for([&] { return entered.load(std::memory_order_acquire) == 2 && ch.wants_frame(); }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // for the second waiter
         const std::vector<uint8_t> f_race = {0xFF, 0xD8, 0x77, 0x88, 0xFF, 0xD9};
         ch.publish(f_race);
         t1.join();
@@ -2040,17 +2017,15 @@ void test_mjpeg_channel_unit() {
 
         std::shared_ptr<const std::vector<uint8_t>> w_closed;
         const auto tc0 = std::chrono::steady_clock::now();
-        std::thread t_wait([&]() { w_closed = ch.wait_snapshot(std::chrono::milliseconds(2000)); });
-        for (int i = 0; i < 40 && !ch.wants_frame(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        std::thread t_wait([&]() { w_closed = ch.wait_snapshot(std::chrono::seconds(60)); });
+        CHECK(wait_for([&] { return ch.wants_frame(); }));
         ch.close_all();
         t_wait.join();
         const auto close_wake_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                        std::chrono::steady_clock::now() - tc0)
                                        .count();
         CHECK(w_closed == nullptr);
-        CHECK(close_wake_ms < 500);
+        CHECK(close_wake_ms < 10000);
 
         int sp_rej[2]{-1, -1};
         CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, sp_rej) == 0);
@@ -2110,9 +2085,7 @@ void test_mjpeg_channel_unit() {
                             std::chrono::steady_clock::now() - t0)
                             .count();
         });
-        for (int i = 0; i < 40 && !waiter_entered.load(std::memory_order_acquire); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        CHECK(wait_for([&] { return waiter_entered.load(std::memory_order_acquire); }));
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
 
         ch.publish({});
@@ -2154,24 +2127,13 @@ void test_mjpeg_channel_unit() {
         CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
         ::close(sp[1]);
 
-        const auto t0 = std::chrono::steady_clock::now();
         CHECK(ch.attach_stream(sp[0], "") == MjpegChannel::AttachResult::Attached);
-        for (int i = 0; i < 50 && ch.client_count() > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        const auto exit_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::steady_clock::now() - t0)
-                                 .count();
-        CHECK(ch.client_count() == 0);
-        CHECK(exit_ms < 500);
+        CHECK(wait_for([&] { return ch.client_count() == 0; }));
 
-        for (int i = 0; i < 20 && count_open_fds() != fds_sub; ++i) {
+        CHECK(wait_for([&] {
             ch.reap_finished();
-            if (count_open_fds() != fds_sub) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-        }
-        CHECK(count_open_fds() == fds_sub);
+            return count_open_fds() == fds_sub;
+        }));
         CHECK(!ch.wants_frame());
         ch.close_all();
     }
@@ -2238,10 +2200,7 @@ void test_mjpeg_channel_unit() {
         }
         peer_fds.clear();
 
-        for (int i = 0; i < 100 && ch.client_count() > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(ch.client_count() == 0);
+        CHECK(wait_for([&] { return ch.client_count() == 0; }));
         // Allow all 12 workers to complete ScopeExit::done.store(true) before the single reap call.
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
 

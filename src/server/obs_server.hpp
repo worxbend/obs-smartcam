@@ -10,6 +10,7 @@
 #include "server/svg_file_writer.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,11 @@ struct ServerConfig {
     bool auto_frame_enabled = true;
     bool reactions_enabled = true;
     bool virtual_camera_enabled = false; // keeps /api/framing/reset available without the web feed
+
+    // Not command-line options: tests change them to tell "did not wait" from "timed out".
+    std::chrono::milliseconds first_byte_timeout{500};
+    std::chrono::milliseconds request_timeout{2000}; // whole request header
+    std::chrono::milliseconds snapshot_timeout{500}; // /snapshot.jpg waiting for a frame
 };
 
 inline bool is_allowed_origin_for_request(const OriginHeader& origin, std::string_view sec_fetch_site,
