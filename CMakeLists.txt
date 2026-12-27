@@ -14,6 +14,7 @@ option(SMARTCAM_STATIC_TURBOJPEG "Statically link libturbojpeg.a when available 
 option(SMARTCAM_REQUIRE_STATIC_TURBOJPEG "Fail configure if SMARTCAM_STATIC_TURBOJPEG=ON and libturbojpeg.a is not found" OFF)
 option(SMARTCAM_SANITIZERS "Enable ASan+UBSan on obs-smartcam libraries, executable, and test targets" OFF)
 option(SMARTCAM_TSAN "Enable ThreadSanitizer on obs-smartcam libraries, executable, and test targets" OFF)
+option(SMARTCAM_REQUIRE_NODE "Fail configure if Node.js, which runs the web page tests, is not found" OFF)
 
 if(SMARTCAM_SANITIZERS AND SMARTCAM_TSAN)
     message(FATAL_ERROR "SMARTCAM_SANITIZERS and SMARTCAM_TSAN are mutually exclusive; enable only one at a time")
@@ -409,3 +410,21 @@ smartcam_add_test(vision_test
     DEFS SMARTCAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
     LABELS vision
 )
+
+# The tests of the overlay pages run in Node.js.
+if(SMARTCAM_REQUIRE_NODE)
+    find_program(SMARTCAM_NODE NAMES node nodejs REQUIRED)
+else()
+    find_program(SMARTCAM_NODE NAMES node nodejs)
+endif()
+if(SMARTCAM_NODE)
+    add_executable(art_dump tests/art_dump.cpp)
+    target_link_libraries(art_dump PRIVATE obs_smartcam_core)
+    target_compile_options(art_dump PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
+    add_test(NAME art_parity
+        COMMAND "${SMARTCAM_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/art_parity.mjs" $<TARGET_FILE:art_dump>
+    )
+    set_tests_properties(art_parity PROPERTIES TIMEOUT 180 LABELS web)
+else()
+    message(STATUS "obs-smartcam: Node.js not found; the web page tests are left out")
+endif()

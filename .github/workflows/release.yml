@@ -148,6 +148,7 @@ jobs:
           cmake -S . -B build-asan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DSMARTCAM_SANITIZERS=ON \
+            -DSMARTCAM_REQUIRE_NODE=ON \
             -DSMARTCAM_EMBED_MODELS=ON \
             -DSMARTCAM_STATIC_TURBOJPEG=ON
           JOBS="$(nproc)"
