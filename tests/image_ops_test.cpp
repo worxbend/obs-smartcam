@@ -170,32 +170,6 @@ void test_bilinear_crop() {
     }
 }
 
-// The fast paths of crop_and_resize_rgb give exactly the bytes of the plain bilinear formula
-void test_crop_fast_paths() {
-    constexpr int kSw = 37, kSh = 23;
-    std::vector<uint8_t> src(kSw * kSh * 3); // exact size, so that ASan sees any read past the end
-    for (size_t i = 0; i < src.size(); ++i) src[i] = i % 5 == 0 ? 255 : static_cast<uint8_t>(i * 73 + i / 111 * 29);
-    const auto tap = [](float start, float size, int out, int out_size, int in_size) {
-        const float at = std::clamp(start + (static_cast<float>(out) + 0.5f) * (size / static_cast<float>(out_size)) - 0.5f, 0.0f,
-                                    static_cast<float>(in_size - 1));
-        const int a = static_cast<int>(at);
-        return std::array<int, 3>{a, std::min(a + 1, in_size - 1), static_cast<int>((at - static_cast<float>(a)) * 256.0f + 0.5f)};
-    };
-    for (const CropRect& crop : {CropRect{0.0f, 0.0f, 37.0f, 23.0f}, CropRect{7.3f, 2.6f, 29.7f, 20.4f}, CropRect{3.0f, 4.0f, 5.5f, 3.1f}}) {
-        for (const auto& [dw, dh] : {std::pair{37, 22}, {24, 15}, {90, 61}, {6, 5}, {1, 1}}) {
-            std::vector<uint8_t> out(static_cast<size_t>(dw * dh * 3));
-            crop_and_resize_rgb(src.data(), kSw, kSh, crop, out.data(), dw, dh);
-            for (int i = 0; i < dw * dh * 3; ++i) {
-                const auto [x0, x1, fx] = tap(crop.x, crop.w, i / 3 % dw, dw, kSw);
-                const auto [y0, y1, fy] = tap(crop.y, crop.h, i / 3 / dw, dh, kSh);
-                const auto at = [&, c = i % 3](int x, int y) { return int{src[static_cast<size_t>((y * kSw + x) * 3 + c)]}; };
-                const int top = at(x0, y0) * (256 - fx) + at(x1, y0) * fx, bottom = at(x0, y1) * (256 - fx) + at(x1, y1) * fx;
-                CHECK(out[static_cast<size_t>(i)] == (top * (256 - fy) + bottom * fy + 32768) >> 16);
-            }
-        }
-    }
-}
-
 // thread_local BilinearTapX buffer across repeated & changing dst_w
 void test_crop_to_changing_widths() {
     const int src_w = 64;
@@ -225,14 +199,14 @@ void test_crop_to_changing_widths() {
 // The row cache must not change a single output byte versus blending four pixels directly.
 void test_resize_matches_reference() {
     constexpr int kW = 97, kH = 61;
-    std::vector<uint8_t> src(static_cast<size_t>(kW * kH * 3));
+    std::vector<uint8_t> src(static_cast<size_t>(kW * kH * 3)); // exact size, so that ASan sees any read past the end
     uint32_t seed = 1;
     for (uint8_t& v : src) {
         seed = seed * 1664525u + 1013904223u;
         v = static_cast<uint8_t>(seed >> 24);
     }
     const CropRect crops[] = {{0, 0, kW, kH}, {10.3f, 7.7f, 41.9f, 26.2f}, {60.5f, 40.25f, 36.5f, 20.75f}, {3, 5, 1, 1}};
-    const int sizes[][2] = {{97, 61}, {200, 130}, {40, 22}, {7, 90}, {1, 1}};
+    const int sizes[][2] = {{97, 61}, {97, 60}, {200, 130}, {63, 40}, {40, 22}, {7, 90}, {1, 1}};
     for (const CropRect& crop : crops) {
         for (const auto& [dw, dh] : sizes) {
             std::vector<uint8_t> out(static_cast<size_t>(dw * dh * 3));
@@ -298,7 +272,6 @@ int main() {
     test_crop_stays_inside();
     test_crop_with_bad_input();
     test_bilinear_crop();
-    test_crop_fast_paths();
     test_crop_to_changing_widths();
     test_resize_matches_reference();
     test_blur_leaves_out_the_person_on_both_sides();

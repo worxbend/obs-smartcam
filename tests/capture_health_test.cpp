@@ -10,9 +10,6 @@ namespace {
 
 using namespace ofe;
 
-static_assert(CaptureHealth::kGrabStallSettleMs == 350);
-static_assert(CaptureHealth::kLogErrorThreshold == 4);
-
 // Slow-timeout escalation: no log for errors 1..3, log at #4, 5s log rate limit, reopen at #10
 void test_slow_failures() {
     CaptureHealth h;

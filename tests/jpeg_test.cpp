@@ -114,6 +114,8 @@ void test_encoder() {
     CHECK(out == sentinel);
     CHECK(!enc.encode_rgb(out.data(), 0, 64, 85, out, err));
     CHECK(out == sentinel);
+    CHECK(!enc.encode_rgb(out.data(), 64, 0, 85, out, err));
+    CHECK(out == sentinel);
     CHECK(!enc.encode_rgb(out.data(), 64, -1, 85, out, err));
     CHECK(out == sentinel);
     // Dimensions that exceed 8192 ceiling or overflow tjBufSize / int max preserve `out`
@@ -145,6 +147,13 @@ void test_encoder() {
     CHECK(out.size() > 100 && out[0] == 0xFF && out[1] == 0xD8 &&
           out[out.size() - 2] == 0xFF && out[out.size() - 1] == 0xD9);
 
+    // Any quality gives a picture
+    for (int quality : {1, 98, 100}) {
+        CHECK(enc.encode_rgb(rgb_small.data(), 32, 24, quality, out, err));
+        CHECK(out.size() > 64 && out[0] == 0xFF && out[1] == 0xD8 &&
+              out[out.size() - 2] == 0xFF && out[out.size() - 1] == 0xD9);
+    }
+
     const std::vector<uint8_t> saved_valid = out;
     CHECK(!enc.encode_rgb(rgb_small.data(), 9000, 24, 85, out, err));
     CHECK(out == saved_valid);
@@ -172,45 +181,6 @@ void test_encoder() {
     CHECK(decoded_after_reset.data[0] > 180 &&
           decoded_after_reset.data[1] < 80 &&
           decoded_after_reset.data[2] < 80);
-}
-
-// Invalid dims, quality clamping, buffer grow & shrink reuse, reset
-void test_encoder_edges() {
-    JpegEncoder enc;
-    std::vector<uint8_t> out;
-    std::string jerr;
-
-    CHECK(!enc.encode_rgb(nullptr, 64, 48, 85, out, jerr));
-    std::vector<uint8_t> buf16(16, 0);
-    CHECK(!enc.encode_rgb(buf16.data(), 0, 48, 85, out, jerr));
-    CHECK(!enc.encode_rgb(buf16.data(), 64, 0, 85, out, jerr));
-    CHECK(!enc.encode_rgb(buf16.data(), -8, 48, 85, out, jerr));
-    CHECK(!enc.encode_rgb(buf16.data(), 100000, 100000, 85, out, jerr));
-
-    std::vector<uint8_t> small_rgb(32 * 24 * 3, 140);
-    std::vector<uint8_t> large_rgb(320 * 240 * 3, 90);
-    for (size_t i = 0; i < large_rgb.size(); ++i) {
-        large_rgb[i] = static_cast<uint8_t>((i * 31) & 0xFF);
-    }
-    CHECK(enc.encode_rgb(small_rgb.data(), 32, 24, 1, out, jerr));
-    CHECK(out.size() > 64 && out[0] == 0xFF && out[1] == 0xD8 &&
-          out[out.size() - 2] == 0xFF && out[out.size() - 1] == 0xD9);
-    const size_t q_low_sz = out.size();
-
-    CHECK(enc.encode_rgb(large_rgb.data(), 320, 240, 100, out, jerr));
-    CHECK(out.size() > q_low_sz && out[0] == 0xFF && out[1] == 0xD8 &&
-          out[out.size() - 2] == 0xFF && out[out.size() - 1] == 0xD9);
-
-    CHECK(enc.encode_rgb(small_rgb.data(), 32, 24, 98, out, jerr));
-    CHECK(out.size() > 64 && out[0] == 0xFF && out[1] == 0xD8 &&
-          out[out.size() - 2] == 0xFF && out[out.size() - 1] == 0xD9);
-
-    // reset() releases internal compressor/buffer and allows clean subsequent re-encoding
-    enc.reset();
-    enc.reset();
-    CHECK(enc.encode_rgb(small_rgb.data(), 32, 24, 85, out, jerr));
-    CHECK(out.size() > 64 && out[0] == 0xFF && out[1] == 0xD8 &&
-          out[out.size() - 2] == 0xFF && out[out.size() - 1] == 0xD9);
 }
 
 // YUYV padded row stride decoding (4x2 image, width*2 = 8 bytes, bytesperline = 16 bytes)
@@ -355,23 +325,6 @@ void test_decode_without_a_handle() {
     CHECK(decode_mjpeg_frame(nullptr, valid_jpg.data(), valid_jpg.size(), 48, 32, mjpeg_out, err));
     CHECK(mjpeg_out.width == 48 && mjpeg_out.height == 32);
     CHECK(mjpeg_out.data.size() == 48 * 32 * 3);
-}
-
-// Benign UVC TJERR_WARNING (extraneous bytes injected right before EOI 0xFF 0xD9) succeeds
-void test_uvc_padding() {
-    std::string err;
-    const std::vector<uint8_t> valid_jpg = valid_jpeg();
-    CHECK(valid_jpg.size() > 4);
-    std::vector<uint8_t> padded_jpg(valid_jpg.begin(), valid_jpg.end() - 2);
-    padded_jpg.push_back(0x11);
-    padded_jpg.push_back(0x22);
-    padded_jpg.push_back(0x33);
-    padded_jpg.push_back(0x44);
-    padded_jpg.push_back(0xFF);
-    padded_jpg.push_back(0xD9);
-    FrameRGB warn_out;
-    CHECK(decode_mjpeg_frame(nullptr, padded_jpg.data(), padded_jpg.size(), 48, 32, warn_out, err));
-    CHECK(warn_out.width == 48 && warn_out.height == 32);
 }
 
 // Truncated JPEG ("Premature end of JPEG file" warning) and corrupt TJERR_FATAL must fail cleanly without corrupting `out`
@@ -629,12 +582,10 @@ void test_reused_handle() {
 
 int main() {
     test_encoder();
-    test_encoder_edges();
     test_yuyv_stride_and_limits();
     test_yuyv_odd_width_and_clamping();
     test_load_jpeg_file();
     test_decode_without_a_handle();
-    test_uvc_padding();
     test_cut_off_and_corrupt_jpegs();
     test_decode_dimensions();
     test_padding_changes_nothing();
