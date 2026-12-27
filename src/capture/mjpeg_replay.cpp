@@ -1,5 +1,7 @@
 #include "capture/mjpeg_replay.hpp"
 
+#include "scoped_fd.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -7,7 +9,6 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 
 namespace ofe {
 namespace {
@@ -57,22 +58,19 @@ bool MjpegReplay::open(const std::string& path, int fps, std::string& err) {
         err = "Replay is already open or has an invalid frame rate";
         return false;
     }
-    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
-    if (fd < 0) {
+    const ScopedFd fd(::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+    if (!fd.valid()) {
         err = "Cannot open replay file " + path + ": " + std::strerror(errno);
         return false;
     }
     struct stat st{};
-    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
-        ::close(fd);
+    if (::fstat(fd.get(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
         err = "Replay needs a non-empty regular file: " + path;
         return false;
     }
-    void* map = ::mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
-    const int map_errno = errno;
-    ::close(fd);
+    void* map = ::mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd.get(), 0);
     if (map == MAP_FAILED) {
-        err = "Cannot read replay file " + path + ": " + std::strerror(map_errno);
+        err = "Cannot read replay file " + path + ": " + std::strerror(errno);
         return false;
     }
     map_ = map;

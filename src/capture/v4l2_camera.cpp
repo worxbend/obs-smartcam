@@ -2,6 +2,7 @@
 
 #include "capture/v4l2_util.hpp"
 #include "features/limits.hpp"
+#include "scoped_fd.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -33,18 +34,6 @@ constexpr uint32_t kMaxV4L2Buffers = 32;
 constexpr uint32_t kMaxV4L2Formats = 256;
 constexpr int kMinFps = 1;
 constexpr int kMaxFps = 1000;
-
-struct FdGuard {
-    int fd = -1;
-    explicit FdGuard(int f) : fd(f) {}
-    ~FdGuard() {
-        if (fd >= 0) {
-            ::close(fd);
-        }
-    }
-    FdGuard(const FdGuard&) = delete;
-    FdGuard& operator=(const FdGuard&) = delete;
-};
 
 struct TjDecompressGuard {
     tjhandle handle = nullptr;
@@ -288,20 +277,19 @@ std::vector<VideoDeviceInfo> list_video_devices(const std::string& dev_dir) {
     std::vector<VideoDeviceInfo> result;
     for (const auto& node : nodes) {
         const std::string& dev_path = node.path;
-        int raw_fd = ::open(dev_path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
-        if (raw_fd < 0) {
-            raw_fd = ::open(dev_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
-            if (raw_fd < 0) continue;
+        ScopedFd fd(::open(dev_path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+        if (!fd.valid()) {
+            fd.reset(::open(dev_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+            if (!fd.valid()) continue;
         }
-        FdGuard fd(raw_fd);
 
         struct stat st{};
-        if (::fstat(fd.fd, &st) != 0 || !S_ISCHR(st.st_mode)) {
+        if (::fstat(fd.get(), &st) != 0 || !S_ISCHR(st.st_mode)) {
             continue;
         }
 
         v4l2_capability cap{};
-        if (xioctl(fd.fd, VIDIOC_QUERYCAP, &cap) == 0 &&
+        if (xioctl(fd.get(), VIDIOC_QUERYCAP, &cap) == 0 &&
             has_v4l2_streaming_capture_caps(cap)) {
             VideoDeviceInfo info;
             info.index = static_cast<int>(result.size());
@@ -314,7 +302,7 @@ std::vector<VideoDeviceInfo> list_video_devices(const std::string& dev_dir) {
                 v4l2_fmtdesc fmtdesc{};
                 fmtdesc.index = idx;
                 fmtdesc.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-                if (xioctl(fd.fd, VIDIOC_ENUM_FMT, &fmtdesc) != 0) {
+                if (xioctl(fd.get(), VIDIOC_ENUM_FMT, &fmtdesc) != 0) {
                     break;
                 }
                 info.formats.push_back(fourcc_to_string(fmtdesc.pixelformat));
@@ -336,14 +324,14 @@ bool decode_mjpeg_frame(void* tj_handle, const uint8_t* src, size_t len,
 }
 
 bool load_jpeg_file(const std::string& path, FrameRGB& out, std::string& err) {
-    FdGuard fd(::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
-    if (fd.fd < 0) {
+    const ScopedFd fd(::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+    if (!fd.valid()) {
         const int err_no = errno;
         err = "Failed to open JPEG file: " + path + " (" + errno_message(err_no) + ")";
         return false;
     }
     struct stat st{};
-    if (::fstat(fd.fd, &st) != 0) {
+    if (::fstat(fd.get(), &st) != 0) {
         const int err_no = errno;
         err = "Failed to stat JPEG file: " + path + " (" + errno_message(err_no) + ")";
         return false;
@@ -370,7 +358,7 @@ bool load_jpeg_file(const std::string& path, FrameRGB& out, std::string& err) {
     }
     size_t total_read = 0;
     while (total_read < buf.size()) {
-        const ssize_t n = ::read(fd.fd, buf.data() + total_read, buf.size() - total_read);
+        const ssize_t n = ::read(fd.get(), buf.data() + total_read, buf.size() - total_read);
         if (n < 0) {
             const int err_no = errno;
             if (err_no == EINTR) continue;
