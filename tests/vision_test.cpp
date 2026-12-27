@@ -1,6 +1,7 @@
 #include "test_macros.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "features/background.hpp"
+#include "features/emotion_trigger.hpp"
 #include "features/sharpen.hpp"
 #include "vision/background_remover.hpp"
 #include "vision/frame_sharpener.hpp"
@@ -76,6 +77,18 @@ int main() {
 #else
     constexpr bool kAllowVulkan = true;
 #endif
+
+    const std::filesystem::path models_dir = SMARTCAM_MODELS_DIR;
+    // All of these are in git, so a missing one is an error and not a reason to skip checks.
+    for (const char* name : {"scrfd_10g_kps", "scrfd_2.5g_kps", "RetinaFace_mobile320", "enet_b0_8_best_vgaf",
+                             "mbf_va_mtl", "palm_full", "hand_full", "pphumanseg"}) {
+        const std::string stem = (models_dir / name).string();
+        if (!std::filesystem::exists(stem + ".ncnn.param") || !std::filesystem::exists(stem + ".ncnn.bin")) {
+            std::cerr << "Missing model: " << stem << "\n";
+            return 1;
+        }
+    }
+    CHECK(std::filesystem::exists(models_dir / "test.jpg"));
 
     // Background painting: the person stays, the rest is replaced, and the edge in between is mixed
     {
@@ -428,8 +441,22 @@ int main() {
         CHECK(padded.w == 8 && padded.h == 6 && padded.c == 3);
         CHECK(padded.channel(0)[0] == 7.0f);
 
-        // Bounded EmbeddedModelData validation without NUL terminator (no strnlen)
+        // NUL-terminated param text and 4-byte aligned weights
         alignas(16) unsigned char aligned_bin[32] = {};
+        const char* param_ok = "7767517\n0 0\n";
+        size_t param_len = 0;
+        std::string merr;
+        CHECK(!validate_ncnn_memory_buffers(nullptr, aligned_bin, sizeof(aligned_bin), param_len, "test", merr));
+        CHECK(!validate_ncnn_memory_buffers(param_ok, nullptr, sizeof(aligned_bin), param_len, "test", merr));
+        CHECK(!validate_ncnn_memory_buffers(param_ok, aligned_bin, 0, param_len, "test", merr));
+        CHECK(!validate_ncnn_memory_buffers("", aligned_bin, sizeof(aligned_bin), param_len, "test", merr));
+        for (size_t off : {1u, 2u, 3u}) {
+            CHECK(!validate_ncnn_memory_buffers(param_ok, aligned_bin + off, sizeof(aligned_bin) - off, param_len, "test", merr));
+        }
+        CHECK(validate_ncnn_memory_buffers(param_ok, aligned_bin, sizeof(aligned_bin), param_len, "test", merr));
+        CHECK(param_len == 12);
+
+        // Bounded EmbeddedModelData validation without NUL terminator (no strnlen)
         const std::vector<unsigned char> non_nul_param = {'7', '7', '6', '7', '5', '1', '7', '\n', '0', ' ', '0', '\n'};
         std::string verr;
         EmbeddedModelData em{"test", non_nul_param.data(), non_nul_param.size(), aligned_bin, sizeof(aligned_bin)};
@@ -539,14 +566,11 @@ int main() {
     }
 
     // 4. Real model exercises: truncated bin rejection, aligned in-memory load, thread clamping, out-of-bounds/inverted ROIs
-    const std::filesystem::path models_dir = SMARTCAM_MODELS_DIR;
-
     std::vector<uint8_t> rgb64(64 * 64 * 3, 120);
     std::string err;
 
     // FaceDetector: real param + truncated bin rejected; real aligned in-memory load + thread clamping + null/zero dims
-    if (std::filesystem::exists(models_dir / "RetinaFace_mobile320.ncnn.param") &&
-        std::filesystem::exists(models_dir / "RetinaFace_mobile320.ncnn.bin")) {
+    {
         std::string param_txt;
         std::vector<unsigned char> bin_bytes;
         CHECK(read_file_text(models_dir / "RetinaFace_mobile320.ncnn.param", param_txt));
@@ -624,8 +648,7 @@ int main() {
     }
 
     // FaceDetector SCRFD: short-circuit conf_thres > 1.0f and anchor-free decode safety
-    if (std::filesystem::exists(models_dir / "scrfd_2.5g_kps.ncnn.param") &&
-        std::filesystem::exists(models_dir / "scrfd_2.5g_kps.ncnn.bin")) {
+    {
         FaceDetector scrfd;
         CHECK(scrfd.load(FaceModelKind::Scrfd2_5gKps,
                          (models_dir / "scrfd_2.5g_kps.ncnn.param").string(),
@@ -652,9 +675,21 @@ int main() {
         (void)scrfd.detect_rgb(rgb64.data(), 64, 64, 0.0f, 0.4f);
     }
 
+    // FaceDetector files: any target size is clamped, and a failed reload leaves nothing of the old model
+    {
+        const auto file = [&](const char* name) { return (models_dir / name).string(); };
+        FaceDetector fd;
+        CHECK(fd.load(FaceModelKind::Scrfd2_5gKps, file("scrfd_2.5g_kps.ncnn.param"), file("scrfd_2.5g_kps.ncnn.bin"),
+                      kAllowVulkan, 0, err, std::numeric_limits<int>::max()));
+        CHECK(fd.is_loaded() && !fd.backend_label().empty() && !fd.model_name().empty());
+        (void)fd.detect_rgb(rgb64.data(), 64, 64);
+        CHECK(!fd.load(FaceModelKind::RetinaFace320, file("missing.param"), file("missing.bin"), false, 2, err));
+        CHECK(!fd.is_loaded() && fd.backend_label().empty() && fd.model_name().empty());
+        CHECK(fd.detect_rgb(rgb64.data(), 64, 64).empty());
+    }
+
     // FaceDetector SCRFD 10g: exact-sized 1x1, 8x64, and 64x8 inputs cleanly return empty
-    if (std::filesystem::exists(models_dir / "scrfd_10g_kps.ncnn.param") &&
-        std::filesystem::exists(models_dir / "scrfd_10g_kps.ncnn.bin")) {
+    {
         FaceDetector scrfd10;
         CHECK(scrfd10.load(FaceModelKind::Scrfd10gKps,
                            (models_dir / "scrfd_10g_kps.ncnn.param").string(),
@@ -673,8 +708,7 @@ int main() {
     }
 
     // EmotionClassifier: real param + truncated bin rejected; real load + out-of-bounds & inverted ROIs
-    if (std::filesystem::exists(models_dir / "mbf_va_mtl.ncnn.param") &&
-        std::filesystem::exists(models_dir / "mbf_va_mtl.ncnn.bin")) {
+    {
         std::string param_txt;
         std::vector<unsigned char> bin_bytes;
         CHECK(read_file_text(models_dir / "mbf_va_mtl.ncnn.param", param_txt));
@@ -731,10 +765,7 @@ int main() {
     }
 
     // HandDetector: real param + truncated bin rejected; real load + thread clamping + null/zero/1x1 guards
-    if (std::filesystem::exists(models_dir / "palm_full.ncnn.param") &&
-        std::filesystem::exists(models_dir / "palm_full.ncnn.bin") &&
-        std::filesystem::exists(models_dir / "hand_full.ncnn.param") &&
-        std::filesystem::exists(models_dir / "hand_full.ncnn.bin")) {
+    {
         std::string palm_param, hand_param;
         std::vector<unsigned char> palm_bin, hand_bin;
         CHECK(read_file_text(models_dir / "palm_full.ncnn.param", palm_param));
@@ -867,6 +898,96 @@ int main() {
             CHECK(on_gpu == resolve_ncnn_backend(true, 2).use_vulkan);
             std::cout << "Hand backend: " << hd.backend_label() << "\n";
         }
+    }
+
+    // Golden results: what every model makes of the test photo on the CPU. They are the same with 1, 2 and 8 threads.
+    {
+        FrameRGB photo;
+        CHECK(load_jpeg_file((models_dir / "test.jpg").string(), photo, err));
+        const uint8_t* const pixels = photo.data.data();
+        const int w = photo.width, h = photo.height;
+        const auto file = [&](const std::string& name) { return (models_dir / name).string(); };
+        const auto near = [](float value, float expected, float tolerance) {
+            if (std::abs(value - expected) <= tolerance) return true;
+            std::cerr << "Got " << value << ", expected " << expected << " +/- " << tolerance << "\n";
+            return false;
+        };
+
+        // Exactly one face, inside the picture, with landmarks inside the picture
+        const auto golden_face = [&](FaceModelKind kind, const std::string& name, const std::array<float, 4>& box, float score) {
+            FaceDetector detector;
+            CHECK(detector.load(kind, file(name + ".ncnn.param"), file(name + ".ncnn.bin"), false, 2, err));
+            CHECK(detector.backend_label().find("ncnn CPU 2T") != std::string::npos);
+            const auto faces = detector.detect_rgb(pixels, w, h, 0.45f);
+            CHECK(faces.size() == 1);
+            const FaceBox& f = faces[0];
+            std::cout << name << ": (" << f.x1 << ", " << f.y1 << ")-(" << f.x2 << ", " << f.y2 << ") " << f.score << "\n";
+            CHECK(near(f.x1, box[0], 6.0f) && near(f.y1, box[1], 6.0f) && near(f.x2, box[2], 6.0f) && near(f.y2, box[3], 6.0f));
+            CHECK(near(f.score, score, 0.03f));
+            CHECK(f.has_landmarks);
+            for (const auto& lm : f.landmarks) CHECK(lm.x >= f.x1 && lm.x <= f.x2 && lm.y >= f.y1 && lm.y <= f.y2);
+            // Threshold 0 decodes every proposal of every stride
+            for (const auto& d : detector.detect_rgb(pixels, w, h, 0.0f)) {
+                CHECK(std::isfinite(d.score) && d.x2 - d.x1 >= 8.0f && d.y2 - d.y1 >= 8.0f);
+                CHECK(d.x1 >= 0.0f && d.y1 >= 0.0f && d.x2 <= static_cast<float>(w - 1) && d.y2 <= static_cast<float>(h - 1));
+            }
+            return f;
+        };
+        const FaceBox face = golden_face(FaceModelKind::Scrfd10gKps, "scrfd_10g_kps", {309, 82, 481, 307}, 0.840f);
+        golden_face(FaceModelKind::Scrfd2_5gKps, "scrfd_2.5g_kps", {307, 83, 478, 305}, 0.799f);
+        golden_face(FaceModelKind::RetinaFace320, "RetinaFace_mobile320", {303, 75, 476, 301}, 0.9995f);
+
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        compute_emotion_roi(face, true, w, h, x1, y1, x2, y2);
+        const auto golden_emotion = [&](EmotionModelKind kind, const std::string& name) {
+            EmotionClassifier classifier;
+            CHECK(classifier.load(kind, file(name + ".ncnn.param"), file(name + ".ncnn.bin"), false, 2, err));
+            const EmotionPrediction p = classifier.predict_roi_rgb(pixels, w, h, x1, y1, x2, y2);
+            CHECK(is_valid_prediction(p));
+            std::cout << name << ": " << kEmotionNames[p.top_index] << " " << p.top_confidence << ", Neutral "
+                      << p.probs[kNeutralEmotionIndex] << ", V " << p.valence << ", A " << p.arousal << "\n";
+            return p;
+        };
+        const EmotionPrediction enet = golden_emotion(EmotionModelKind::EnetB0BestVgaf, "enet_b0_8_best_vgaf");
+        CHECK(std::string(kEmotionNames[enet.top_index]) == "Anger" && near(enet.top_confidence, 0.444f, 0.05f));
+        // Neutral wins only narrowly here, so its score is checked and not that it wins
+        const EmotionPrediction mbf = golden_emotion(EmotionModelKind::MbfVaMtl, "mbf_va_mtl");
+        CHECK(near(mbf.probs[kNeutralEmotionIndex], 0.320f, 0.05f));
+        CHECK(mbf.has_va && near(mbf.valence, -0.12f, 0.05f) && near(mbf.arousal, 0.13f, 0.05f));
+
+        // No hands in the picture. Threshold 0 takes any palm proposal, which runs the landmark model too.
+        HandDetector hands;
+        CHECK(hands.load(file("palm_full.ncnn.param"), file("palm_full.ncnn.bin"), file("hand_full.ncnn.param"), file("hand_full.ncnn.bin"),
+                         false, 2, err));
+        CHECK(hands.detect_rgb(pixels, w, h, 0.42f, 2).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, 0.50f, 2).empty());
+        const auto forced = hands.detect_rgb(pixels, w, h, 0.0f, 2);
+        CHECK(forced.size() <= 2);
+        for (const auto& hand : forced) {
+            CHECK(hand.palm_score >= 0.0f && hand.palm_score <= 1.0f);
+            CHECK(hand.landmark_score >= 0.0f && hand.landmark_score <= 1.0f);
+            CHECK(std::isfinite(hand.cx) && std::isfinite(hand.cy) && std::isfinite(hand.size) && hand.size > 0.0f);
+            for (const auto& pt : hand.points) CHECK(std::isfinite(pt.x) && std::isfinite(pt.y) && std::isfinite(pt.z));
+        }
+
+        // Pictures that are too small and parameters that make no sense find nothing
+        const std::vector<uint8_t> small(64 * 3, 200);
+        CHECK(hands.detect_rgb(small.data(), 1, 1, 0.0f, 2).empty());
+        CHECK(hands.detect_rgb(small.data(), 64, 1, 0.0f, 2).empty());
+        CHECK(hands.detect_rgb(small.data(), 1, 64, 0.0f, 2).empty());
+        CHECK(hands.detect_rgb(small.data(), 2, 2, 0.42f, 2).empty());
+        CHECK(hands.detect_rgb(small.data(), 2, 2, 0.0f, 2).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, 0.0f, 0).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, 0.0f, -1).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, 1.01f, 2).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, std::numeric_limits<float>::quiet_NaN(), 2).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, std::numeric_limits<float>::infinity(), 2).empty());
+        CHECK(hands.detect_rgb(pixels, w, h, -std::numeric_limits<float>::infinity(), 2).empty());
+
+        // A failed reload (good palm model, missing hand model) leaves nothing of the old models
+        CHECK(!hands.load(file("palm_full.ncnn.param"), file("palm_full.ncnn.bin"), file("missing.param"), file("missing.bin"), false, 2, err));
+        CHECK(!hands.is_loaded() && hands.backend_label().empty());
+        CHECK(hands.detect_rgb(pixels, w, h, 0.0f, 2).empty());
     }
 
     // A GPU that keeps failing is replaced by the CPU, so no feature stays off until a restart
