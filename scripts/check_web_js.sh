@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Syntax-check the JavaScript of the overlay pages in src/server/web/, and check that the site shows
-# the same gesture reactions.
+# Syntax-check the JavaScript of the overlay pages in src/server/web/, check that the site shows the
+# same gesture reactions, and run the tests of the pages.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -52,3 +52,5 @@ if ! diff -u "${TMP_DIR}/page" "${TMP_DIR}/site"; then
     exit 1
 fi
 echo "ok docs/vfx.js"
+
+node --test tests/web/pages.test.mjs

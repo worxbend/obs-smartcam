@@ -424,7 +424,8 @@ if(SMARTCAM_NODE)
     add_test(NAME art_parity
         COMMAND "${SMARTCAM_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/art_parity.mjs" $<TARGET_FILE:art_dump>
     )
-    set_tests_properties(art_parity PROPERTIES TIMEOUT 180 LABELS web)
+    add_test(NAME web_pages_test COMMAND "${SMARTCAM_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/pages.test.mjs")
+    set_tests_properties(art_parity web_pages_test PROPERTIES TIMEOUT 180 LABELS web)
 else()
     message(STATUS "obs-smartcam: Node.js not found; the web page tests are left out")
 endif()

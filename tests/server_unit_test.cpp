@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -463,183 +464,24 @@ void test_http_protocol_helpers() {
 }
 
 void test_embedded_web_overlay_and_svg_contracts() {
-    // Reactions page embedded HTML contract
-    const std::string_view react_html = reactions_page_html();
-    CHECK(react_html.find("OBS Gesture Reactions") != std::string_view::npos);
-    CHECK(react_html.find("/api/reactions/events") != std::string_view::npos);
-    CHECK(react_html.find("tid < lastTriggerId") != std::string_view::npos);
-    CHECK(react_html.find("typeof st.trigger_id !== \"number\" || !Number.isFinite(st.trigger_id)") !=
-          std::string_view::npos);
-    CHECK(react_html.find("effects.length = 0;") != std::string_view::npos);
-    CHECK(react_html.find("es !== src") != std::string_view::npos);
-    CHECK(react_html.find("if (debugMode) {\n    const PREVIEW") != std::string_view::npos);
-    CHECK(react_html.find("if (e.ctrlKey || e.metaKey || e.altKey) return;") != std::string_view::npos);
-    CHECK(react_html.find("Number.isFinite(st.progress) ? clamp(st.progress, 0, 1) : 0") != std::string_view::npos);
-    CHECK(react_html.find("window.addEventListener(\"online\"") != std::string_view::npos);
-    CHECK(react_html.find("} else {\n      retryDelayMs = 500;\n      resize();\n      connect();\n      startLoop();") !=
-          std::string_view::npos);
-    CHECK(react_html.find("function draw(now) {\n    rafId = null;") != std::string_view::npos);
-    CHECK(react_html.find("if (!ev || !ev.persisted) destroyed = true;") != std::string_view::npos);
-    CHECK(react_html.find("window.addEventListener(\"pageshow\"") != std::string_view::npos);
-    CHECK(react_html.find("beforeunload") == std::string_view::npos);
-    CHECK(react_html.find("Number.isFinite(anchor.x) && Number.isFinite(anchor.y)") != std::string_view::npos);
-    CHECK(react_html.find("framedMode && st.framed_anchor ? st.framed_anchor : st.anchor") != std::string_view::npos);
-    CHECK(react_html.find("retryDelayMs = 500;\n      resize();\n      connect();") != std::string_view::npos);
-
-    // Mask page embedded HTML contract
-    const std::string_view mask_html = mask_page_html();
-    CHECK(mask_html.find("/api/framing/events") != std::string_view::npos);
-    CHECK(mask_html.find("baseRadiusFor(") != std::string_view::npos);
-    CHECK(mask_html.find("mode === \"mask\" && featherPx > 0") != std::string_view::npos);
-    CHECK(mask_html.find("document.documentElement.addEventListener(\"pointerleave\"") != std::string_view::npos);
-    CHECK(mask_html.find("document.addEventListener(\"mouseleave\"") != std::string_view::npos);
-    CHECK(mask_html.find("let lastHudText = \"\";") != std::string_view::npos);
-    CHECK(mask_html.find("if (hudText !== lastHudText)") != std::string_view::npos);
-    CHECK(mask_html.find("window.addEventListener(\"blur\"") != std::string_view::npos);
-    CHECK(mask_html.find("connectFrameSse") != std::string_view::npos);
-    CHECK(mask_html.find("connectEmoSse") != std::string_view::npos);
-    CHECK(mask_html.find("getParticleGlowSprite") != std::string_view::npos);
-    CHECK(mask_html.find("Number.isFinite") != std::string_view::npos);
-    CHECK(mask_html.find("canSpawn") != std::string_view::npos);
-    CHECK(mask_html.find("if (e.ctrlKey || e.metaKey || e.altKey) return;") != std::string_view::npos);
-    CHECK(mask_html.find("!phys.pointerActive && phys.lastMotionTs > 0 && now - phys.lastMotionTs > 450") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("now - phys.lastMotionTs > 1000") != std::string_view::npos);
-    CHECK(mask_html.find("Number.isFinite(st.face.x) && Number.isFinite(st.face.y)") != std::string_view::npos);
-    CHECK(mask_html.find("st.ts ||") == std::string_view::npos);
-    CHECK(mask_html.find("phys.rawVx = -phys.rawVx;") != std::string_view::npos);
-    CHECK(mask_html.find("shadowColor") == std::string_view::npos);
-    CHECK(mask_html.find("fxCtx.shadowBlur = 0;") != std::string_view::npos);
-    CHECK(mask_html.find("ctx.shadowBlur = 0;") != std::string_view::npos);
-    CHECK(mask_html.find("window.addEventListener(\"online\"") != std::string_view::npos);
-    CHECK(mask_html.find("frameDelayMs = 500;\n      emoDelayMs = 500;") != std::string_view::npos);
-    CHECK(mask_html.find("function draw(now) {\n    rafId = null;") != std::string_view::npos);
-    CHECK(mask_html.find("function resetPhysicsState()") != std::string_view::npos);
-    CHECK(mask_html.find("function drawFireTongues(targetCtx, pts, r0, t, act, speed, pal)") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("function updateAndDrawParticles(targetCtx, pts, r0, dt, t, act, pal, isWhiteMask, canSpawn = true)") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("if (!ev || !ev.persisted) destroyed = true;") != std::string_view::npos);
-    CHECK(mask_html.find("window.addEventListener(\"pageshow\"") != std::string_view::npos);
-    CHECK(mask_html.find("beforeunload") == std::string_view::npos);
-    CHECK(mask_html.find("parseFloat(") == std::string_view::npos);
-    CHECK(mask_html.find("const v = Number(s);") != std::string_view::npos);
-    CHECK(mask_html.find("emoDelayMs = 500;\n      resize();\n      connectSse();") != std::string_view::npos);
-    CHECK(mask_html.find("const defaultPalette = style === \"fluid\" ? \"blue\" : \"fire\";") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("(params.get(\"palette\") || \"\").trim().toLowerCase()") != std::string_view::npos);
-    CHECK(mask_html.find("if (!PALETTE_KEYS.includes(paletteKey)) paletteKey = defaultPalette;") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("function clearPointer() {\n    if (!phys.pointerActive) return;") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("function clearCanvases() {\n    ctx.clearRect(0, 0, w, h);\n    if (fxCanvas.width > 0 && fxCanvas.height > 0) {") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("particles.length = 0;\n      clearCanvases();\n      clearPointer();") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("particles.length = 0;\n    clearCanvases();\n    clearPointer();") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("} else {\n      frameDelayMs = 500;\n      emoDelayMs = 500;\n      resize();\n      connectSse();\n      startLoop();") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("for (let k = 0; k < count; k++) {\n      const i = Math.floor((k * pts.length) / count);\n      const p = pts[i];") !=
-          std::string_view::npos);
-    CHECK(mask_html.find("i += step") == std::string_view::npos);
-    CHECK(mask_html.find("fbm(theta * 2.0 + 1.4, t * 2.1)") != std::string_view::npos);
-    CHECK(mask_html.find("fbm(theta * 1.4") == std::string_view::npos);
-    CHECK(mask_html.find("fbm(theta * 1.4, t * 2.1)") == std::string_view::npos);
-
-    // Camera page embedded HTML contract (strict decoupling from /api/emotion/events)
-    const std::string_view cam_html = camera_page_html();
-    CHECK(cam_html.find("OBS Auto-Framed Camera") != std::string_view::npos);
-    CHECK(cam_html.find("/api/framing/events") != std::string_view::npos);
-    CHECK(cam_html.find("/api/emotion/events") == std::string_view::npos);
-    CHECK(cam_html.find("getParticleGlowSprite") != std::string_view::npos);
-    CHECK(cam_html.find("Number.isFinite") != std::string_view::npos);
-    CHECK(cam_html.find("resetMotionInput") != std::string_view::npos);
-    CHECK(cam_html.find("es !== src") != std::string_view::npos);
-    CHECK(cam_html.find("streamGen") != std::string_view::npos);
-    CHECK(cam_html.find("expectedSrc") != std::string_view::npos);
-    CHECK(cam_html.find("cam.src = \"\";") != std::string_view::npos);
-    CHECK(cam_html.find("sseHadError") != std::string_view::npos);
-    CHECK(cam_html.find("if (e.ctrlKey || e.metaKey || e.altKey) return;") != std::string_view::npos);
-    CHECK(cam_html.find("needsFramingData()") != std::string_view::npos);
-    CHECK(cam_html.find("needsFramingSse") == std::string_view::npos);
-    CHECK(cam_html.find("if (!needsFramingData()) return;") != std::string_view::npos);
-    CHECK(cam_html.find("onstalled") == std::string_view::npos);
-    CHECK(cam_html.find("if (streamTimer !== null) return;") != std::string_view::npos);
-    CHECK(cam_html.find("phys.lastMotionTs > 0 && now - phys.lastMotionTs > 450") != std::string_view::npos);
-    CHECK(cam_html.find("now - phys.lastMotionTs > 1000") != std::string_view::npos);
-    CHECK(cam_html.find("Number.isFinite(st.face.x) && Number.isFinite(st.face.y)") != std::string_view::npos);
-    CHECK(cam_html.find("st.ts ||") == std::string_view::npos);
-    CHECK(cam_html.find("phys.rawVx = -phys.rawVx;") != std::string_view::npos);
-    CHECK(cam_html.find("shadowColor") == std::string_view::npos);
-    CHECK(cam_html.find("frontCtx.shadowBlur = 0;") != std::string_view::npos);
-    CHECK(cam_html.find("function drawDynamicMask(now) {\n    fxRaf = null;") != std::string_view::npos);
-    CHECK(cam_html.find("let cameraEnabled = true;") != std::string_view::npos);
-    CHECK(cam_html.find("let sawCameraStatus = false;") != std::string_view::npos);
-    CHECK(cam_html.find("miniCtx.clearRect(0, 0, minimap.width, minimap.height);") != std::string_view::npos);
-    CHECK(cam_html.find("function resetPhysicsState()") != std::string_view::npos);
-    CHECK(cam_html.find("const canvasPts = showBorder ? new Array(steps) : null;") != std::string_view::npos);
-    CHECK(cam_html.find("if (!ev || !ev.persisted) destroyed = true;") != std::string_view::npos);
-    CHECK(cam_html.find("window.addEventListener(\"pageshow\"") != std::string_view::npos);
-    CHECK(cam_html.find("beforeunload") == std::string_view::npos);
-    CHECK(cam_html.find("parseFloat(") == std::string_view::npos);
-    CHECK(cam_html.find("const v = Number(s);") != std::string_view::npos);
-    CHECK(cam_html.find("clamp(parseNum(radiusParam, 24), 0, 4096)") != std::string_view::npos);
-    CHECK(cam_html.find("clamp(parseNum(radiusParam, 0), 0, 4096)") != std::string_view::npos);
-    CHECK(cam_html.find("clamp(parseNum(blobRadiusParam, defaultRadius), 0.20, 0.49)") != std::string_view::npos);
-    CHECK(cam_html.find("startStream(true);\n      sseHadError = false;") != std::string_view::npos);
-    CHECK(cam_html.find("sseDelayMs = 500;\n      resizeFx();\n      startStream();") != std::string_view::npos);
-    CHECK(cam_html.find("const defaultPalette = shape === \"fluid\" ? \"blue\" : \"fire\";") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("(params.get(\"palette\") || \"\").trim().toLowerCase()") != std::string_view::npos);
-    CHECK(cam_html.find("if (!PALETTE_KEYS.includes(paletteKey)) paletteKey = defaultPalette;") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("typeof st.zoom === \"number\" && Number.isFinite(st.zoom)") != std::string_view::npos);
-    CHECK(cam_html.find("st.motion && typeof st.motion.energy === \"number\" && Number.isFinite(st.motion.energy)") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("Number.isFinite(st.face.w)") != std::string_view::npos);
-    CHECK(cam_html.find("Number.isFinite(st.face.h)") != std::string_view::npos);
-    CHECK(cam_html.find("Number.isFinite(st.crop.x)") != std::string_view::npos);
-    CHECK(cam_html.find("Number.isFinite(st.crop.h)") != std::string_view::npos);
-    CHECK(cam_html.find("function clearFxCanvases() {\n    if (cw > 0 && ch > 0) {\n      backCtx.clearRect(0, 0, cw, ch);\n      frontCtx.clearRect(0, 0, cw, ch);") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("particles.length = 0;\n      clearFxCanvases();\n      resetPhysicsState();") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("particles.length = 0;\n    clearFxCanvases();\n    resetPhysicsState();") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("} else {\n      streamDelayMs = 500;\n      sseDelayMs = 500;\n      resizeFx();\n      startStream();\n      startDynamicMask();") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("for (let k = 0; k < count; k++) {\n      const i = Math.floor((k * pts.length) / count);\n      const p = pts[i];") !=
-          std::string_view::npos);
-    CHECK(cam_html.find("i += step") == std::string_view::npos);
-    CHECK(cam_html.find("fbm(theta * 2.0 + 1.4, t * 2.1)") != std::string_view::npos);
-    CHECK(cam_html.find("fbm(theta * 1.4") == std::string_view::npos);
-    CHECK(cam_html.find("fbm(theta * 1.4, t * 2.1)") == std::string_view::npos);
-
-    // Emotion page embedded HTML contract
-    const std::string_view emo_html = emotion_page_html();
-    CHECK(emo_html.find("OBS Face Emotion Overlay") != std::string_view::npos);
-    CHECK(emo_html.find("/api/emotion/events") != std::string_view::npos);
-    CHECK(emo_html.find("innerHTML") == std::string_view::npos);
-    CHECK(emo_html.find("es !== src") != std::string_view::npos);
-    CHECK(emo_html.find("if (e.ctrlKey || e.metaKey || e.altKey) return;") != std::string_view::npos);
-    CHECK(emo_html.find("emojiWrap.classList.add(\"unicode\")") != std::string_view::npos);
-    CHECK(emo_html.find("emojiWrap.classList.remove(\"unicode\")") != std::string_view::npos);
-    CHECK(emo_html.find("cancelPositionRaf()") != std::string_view::npos);
-    CHECK(emo_html.find("Number.isFinite(trackBox.x)") != std::string_view::npos);
-    CHECK(emo_html.find("Number.isFinite(trackBox.h)") != std::string_view::npos);
-    CHECK(emo_html.find("window.addEventListener(\"online\"") != std::string_view::npos);
-    CHECK(emo_html.find("} else {\n      retryDelayMs = 500;\n      connect();") != std::string_view::npos);
-    CHECK(emo_html.find("/[\\\\]|url\\s*\\(|image-set\\s*\\(/i.test(attrVal)") == std::string_view::npos);
-    CHECK(emo_html.find("if (destroyed || document.hidden || !badge.classList.contains(\"visible\")) return;\n          positionRafId = requestAnimationFrame") !=
-          std::string_view::npos);
-    CHECK(emo_html.find("if (!ev || !ev.persisted) destroyed = true;") != std::string_view::npos);
-    CHECK(emo_html.find("window.addEventListener(\"pageshow\"") != std::string_view::npos);
-    CHECK(emo_html.find("beforeunload") == std::string_view::npos);
-    CHECK(emo_html.find("typeof st.emotion === \"string\" && st.emotion ? st.emotion : \"Neutral\"") !=
-          std::string_view::npos);
-    CHECK(emo_html.find("typeof st.valence === \"number\" && Number.isFinite(st.valence)") != std::string_view::npos);
-    CHECK(emo_html.find("typeof st.arousal === \"number\" && Number.isFinite(st.arousal)") != std::string_view::npos);
+    // What the pages do is tested in tests/web/pages.test.mjs.
+    const std::pair<std::string_view, std::string_view> pages[] = {
+        {all_page_html(), "<title>obs-smartcam</title>"},
+        {camera_page_html(), "<title>OBS Auto-Framed Camera</title>"},
+        {emotion_page_html(), "<title>OBS Face Emotion Overlay</title>"},
+        {mask_page_html(), "<title>OBS SmartCam — Fluid, Flame &amp; Fireball Masks</title>"},
+        {reactions_page_html(), "<title>OBS Gesture Reactions</title>"},
+    };
+    for (const auto& [html, title] : pages) {
+        CHECK(html.find(title) != std::string_view::npos);
+        CHECK(html.find("innerHTML") == std::string_view::npos);
+        // A page with a beforeunload handler cannot go into the back/forward cache.
+        CHECK(html.find("beforeunload") == std::string_view::npos);
+        // It would accept options with trailing garbage.
+        CHECK(html.find("parseFloat(") == std::string_view::npos);
+    }
+    // The camera page must work without the emotion module.
+    CHECK(camera_page_html().find("/api/emotion/events") == std::string_view::npos);
 
     // Embedded SVG assets contract
     const std::string_view empty_svg = emotion_svg("");
@@ -653,12 +495,6 @@ void test_embedded_web_overlay_and_svg_contracts() {
         CHECK(svg != empty_svg);
     }
     CHECK(emotion_svg("Happiness") != emotion_svg("Anger"));
-
-    // Both pages load their art from the server and draw it on a canvas.
-    for (const std::string_view html : {react_html, emo_html}) {
-        CHECK(html.find("fetch(\"/emoji/art.json\"") != std::string_view::npos);
-        CHECK(html.find("innerHTML") == std::string_view::npos);
-    }
 }
 
 void test_svg_file_writer_and_path_validation() {
