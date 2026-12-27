@@ -42,6 +42,7 @@ public:
                                     float conf_thres = 0.45f, float nms_thres = 0.4f) const;
 
     bool is_loaded() const { return loaded_; }
+    FaceModelKind kind() const { return kind_; }
     std::string model_name() const { return model_name_; }
     std::string backend_label() const { return backend_label_; }
 

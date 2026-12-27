@@ -6,6 +6,7 @@
 #include "features/format_utils.hpp"
 #include "features/frame_motion.hpp"
 #include "features/gesture_reactions.hpp"
+#include "features/vision_types.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -35,12 +36,12 @@ inline bool model_pair_exists(const std::filesystem::path& dir, std::string_view
 }
 
 inline bool has_any_model_pair(const std::filesystem::path& dir) {
-    return model_pair_exists(dir, "scrfd_10g_kps") ||
-           model_pair_exists(dir, "scrfd_2.5g_kps") ||
-           model_pair_exists(dir, "RetinaFace_mobile320") ||
+    return model_pair_exists(dir, face_model_name(FaceModelKind::Scrfd10gKps)) ||
+           model_pair_exists(dir, face_model_name(FaceModelKind::Scrfd2_5gKps)) ||
+           model_pair_exists(dir, face_model_name(FaceModelKind::RetinaFace320)) ||
            (model_pair_exists(dir, "palm_full") && model_pair_exists(dir, "hand_full")) ||
-           model_pair_exists(dir, "enet_b0_8_best_vgaf") ||
-           model_pair_exists(dir, "mbf_va_mtl");
+           model_pair_exists(dir, emotion_model_name(EmotionModelKind::EnetB0BestVgaf)) ||
+           model_pair_exists(dir, emotion_model_name(EmotionModelKind::MbfVaMtl));
 }
 
 inline std::string find_models_dir(

@@ -173,24 +173,22 @@ bool validate_reactions_config(const AppConfig& cfg, std::string& err) {
 }
 
 bool validate_and_normalize_models(AppConfig& cfg, std::string& err) {
-    if (cfg.face_model == "scrfd_10g_kps" || cfg.face_model == "scrfd_10g") {
-        cfg.face_model = "scrfd_10g_kps";
+    if (cfg.face_model == face_model_name(FaceModelKind::Scrfd10gKps) || cfg.face_model == "scrfd_10g") {
         cfg.face_model_kind = FaceModelKind::Scrfd10gKps;
-    } else if (cfg.face_model == "scrfd_2.5g_kps" || cfg.face_model == "scrfd_2.5g") {
-        cfg.face_model = "scrfd_2.5g_kps";
+    } else if (cfg.face_model == face_model_name(FaceModelKind::Scrfd2_5gKps) || cfg.face_model == "scrfd_2.5g") {
         cfg.face_model_kind = FaceModelKind::Scrfd2_5gKps;
-    } else if (cfg.face_model == "retinaface_320" || cfg.face_model == "RetinaFace_mobile320") {
-        cfg.face_model = "RetinaFace_mobile320";
+    } else if (cfg.face_model == face_model_name(FaceModelKind::RetinaFace320) || cfg.face_model == "retinaface_320") {
         cfg.face_model_kind = FaceModelKind::RetinaFace320;
     } else {
         err = "Unsupported --face-model '" + cfg.face_model +
               "' (choose scrfd_10g_kps, scrfd_2.5g_kps, or retinaface_320)";
         return false;
     }
+    cfg.face_model = face_model_name(cfg.face_model_kind);
 
-    if (cfg.emotion_model == "mbf_va_mtl") {
+    if (cfg.emotion_model == emotion_model_name(EmotionModelKind::MbfVaMtl)) {
         cfg.emotion_model_kind = EmotionModelKind::MbfVaMtl;
-    } else if (cfg.emotion_model == "enet_b0_8_best_vgaf") {
+    } else if (cfg.emotion_model == emotion_model_name(EmotionModelKind::EnetB0BestVgaf)) {
         cfg.emotion_model_kind = EmotionModelKind::EnetB0BestVgaf;
     } else {
         err = "Unsupported --model '" + cfg.emotion_model + "' (choose mbf_va_mtl or enet_b0_8_best_vgaf)";

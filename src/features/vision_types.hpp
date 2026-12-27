@@ -26,6 +26,16 @@ enum class FaceModelKind {
     RetinaFace320,  // Ultra-lightweight legacy fallback (320px, 834 KB)
 };
 
+// File name of the model without its extensions; also in cmake/embed_models.cmake.
+constexpr const char* face_model_name(FaceModelKind kind) {
+    switch (kind) {
+        case FaceModelKind::Scrfd10gKps: return "scrfd_10g_kps";
+        case FaceModelKind::Scrfd2_5gKps: return "scrfd_2.5g_kps";
+        case FaceModelKind::RetinaFace320: return "RetinaFace_mobile320";
+    }
+    return "";
+}
+
 // Long edge of the SCRFD input, in pixels; RetinaFace320 has a fixed size.
 inline constexpr int kMinFaceInputSize = 256;
 inline constexpr int kMaxFaceInputSize = 960;
@@ -69,6 +79,15 @@ enum class EmotionModelKind {
     MbfVaMtl,         // 112x112, mean=0.5, std=0.5, 8 emotions + Valence/Arousal
     EnetB0BestVgaf,   // 224x224, ImageNet mean/std, 8 emotions
 };
+
+// As face_model_name().
+constexpr const char* emotion_model_name(EmotionModelKind kind) {
+    switch (kind) {
+        case EmotionModelKind::MbfVaMtl: return "mbf_va_mtl";
+        case EmotionModelKind::EnetB0BestVgaf: return "enet_b0_8_best_vgaf";
+    }
+    return "";
+}
 
 struct HandPoint {
     float x = 0.0f; // pixel X in source image

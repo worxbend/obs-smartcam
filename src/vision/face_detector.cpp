@@ -247,19 +247,9 @@ void FaceDetector::prepare_metadata(FaceModelKind kind, int target_size) {
     kind_ = kind;
     const int clamped_target = std::clamp(target_size, kMinFaceInputSize, kMaxFaceInputSize);
     scrfd_target_size_ = std::clamp(((clamped_target + 16) / 32) * 32, kMinFaceInputSize, kMaxFaceInputSize);
-    switch (kind_) {
-        case FaceModelKind::Scrfd10gKps:
-            model_name_ = "scrfd_10g_kps";
-            break;
-        case FaceModelKind::Scrfd2_5gKps:
-            model_name_ = "scrfd_2.5g_kps";
-            break;
-        case FaceModelKind::RetinaFace320:
-            model_name_ = "RetinaFace_mobile320";
-            if (impl_->retina_priors.empty()) {
-                impl_->retina_priors = build_retina_priors();
-            }
-            break;
+    model_name_ = face_model_name(kind);
+    if (kind == FaceModelKind::RetinaFace320 && impl_->retina_priors.empty()) {
+        impl_->retina_priors = build_retina_priors();
     }
 }
 

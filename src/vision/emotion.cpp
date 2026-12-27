@@ -20,16 +20,15 @@ EmotionClassifier::~EmotionClassifier() = default;
 
 void EmotionClassifier::prepare_metadata(EmotionModelKind kind) {
     kind_ = kind;
+    model_name_ = emotion_model_name(kind);
     if (kind == EmotionModelKind::MbfVaMtl) {
         input_size_ = 112;
-        model_name_ = "mbf_va_mtl";
         for (int i = 0; i < 3; ++i) {
             impl_->mean[i] = 127.5f;
             impl_->norm[i] = 1.0f / 127.5f;
         }
     } else {
         input_size_ = 224;
-        model_name_ = "enet_b0_8_best_vgaf";
         impl_->mean[0] = 0.485f * 255.0f;
         impl_->mean[1] = 0.456f * 255.0f;
         impl_->mean[2] = 0.406f * 255.0f;

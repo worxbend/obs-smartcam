@@ -31,7 +31,7 @@ void install_signal_handlers() {
 }
 
 bool is_scrfd_detector(const ofe::FaceDetector& detector) {
-    return detector.model_name() != "RetinaFace_mobile320";
+    return detector.kind() != FaceModelKind::RetinaFace320;
 }
 
 } // namespace ofe

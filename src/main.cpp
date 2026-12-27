@@ -92,11 +92,11 @@ bool load_face_model(const ofe::AppConfig& cfg, const ResolveModelsDir& resolve_
     const fs::path dir(models_dir);
     if (!ofe::model_pair_exists(dir, active_name) &&
         active_kind != ofe::FaceModelKind::RetinaFace320 &&
-        ofe::model_pair_exists(dir, "RetinaFace_mobile320")) {
-        std::cerr << "Warning: " << active_name << " not found in " << models_dir
-                  << ", falling back to RetinaFace_mobile320\n";
+        ofe::model_pair_exists(dir, ofe::face_model_name(ofe::FaceModelKind::RetinaFace320))) {
         active_kind = ofe::FaceModelKind::RetinaFace320;
-        active_name = "RetinaFace_mobile320";
+        active_name = ofe::face_model_name(active_kind);
+        std::cerr << "Warning: " << cfg.face_model << " not found in " << models_dir
+                  << ", falling back to " << active_name << "\n";
     }
     if (!local_detector->load(active_kind,
                               (dir / (active_name + ".ncnn.param")).string(),

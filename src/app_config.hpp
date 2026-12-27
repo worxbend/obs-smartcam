@@ -41,14 +41,14 @@ struct AppConfig {
     int height = 720;
     bool capture_size_set = false; // --width or --height was given
     int fps = 30;
-    std::string face_model = "scrfd_10g_kps";
     FaceModelKind face_model_kind = FaceModelKind::Scrfd10gKps;
+    std::string face_model = face_model_name(face_model_kind);
     int face_input_size = 480;
     float face_conf = 0.45f;
 
     // Emotion module
-    std::string emotion_model = "enet_b0_8_best_vgaf";
     EmotionModelKind emotion_model_kind = EmotionModelKind::EnetB0BestVgaf;
+    std::string emotion_model = emotion_model_name(emotion_model_kind);
     TriggerConfig trigger{};
     bool calibrate = false;
     int64_t calibrate_ms = 2500;
