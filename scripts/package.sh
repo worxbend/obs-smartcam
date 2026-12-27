@@ -11,7 +11,7 @@ Build, test, audit, and package self-contained Linux release artifacts.
 Environment variables:
   TARGET_ARCH       Target architecture: amd64 or arm64 (default: host arch)
   SMARTCAM_VERSION  Release version string (default: project VERSION from CMakeLists.txt)
-  BUILD_DIR         CMake build directory (default: <repo>/build)
+  BUILD_DIR         CMake build directory (default: <repo>/build-package)
   DIST_DIR          Output directory for release artifacts (default: <repo>/dist)
 EOF
 }
@@ -27,7 +27,7 @@ fi
 
 CALLER_PWD="${PWD}"
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${BUILD_DIR-${ROOT_DIR}/build}"
+BUILD_DIR="${BUILD_DIR-${ROOT_DIR}/build-package}"
 DIST_DIR="${DIST_DIR-${ROOT_DIR}/dist}"
 
 canonicalize_dir_var() {
