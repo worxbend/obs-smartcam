@@ -4,6 +4,7 @@
 #include "features/vision_types.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,20 @@ struct FramingResult {
     int tracked_face_index = -1;
     CropRect crop_px{};
     FramingState state{};
+};
+
+// Numbers the framing states of a session, always rising. Overlays keep the last one, so an outage has to
+// take back its face and movement.
+class FramingSequence {
+public:
+    const FramingState& next(const FramingState& state);
+
+    // The last state without face and movement; once per outage, then nothing until next().
+    std::optional<FramingState> settle(bool camera_enabled, bool auto_frame, int64_t now_ms);
+
+private:
+    FramingState last_{};
+    bool settled_ = false;
 };
 
 // Adaptive 1-Euro low-pass filter (Casiez et al.): ultra-steady at rest, zero lag during fast motion.

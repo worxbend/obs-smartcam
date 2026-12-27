@@ -99,6 +99,10 @@ public:
     // Returns true only on an active true -> false transition.
     bool expire_active(int64_t now_ms);
 
+    // The camera is gone, and the hands with it: an outage must not count as holding a gesture.
+    // Returns true if the state changed.
+    bool lose_hands(int64_t now_ms);
+
     void set_crop(const NormalizedBox& crop) { state_.crop = crop; }
 
     const ReactionState& state() const { return state_; }

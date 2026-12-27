@@ -1729,6 +1729,31 @@ void test_missed_detections_with_hand_skip() {
     CHECK(every.update({}, 1280, 720, 861).candidate_id == "none");
 }
 
+void test_camera_outage_during_a_gesture() {
+    const std::vector<HandLandmarks> thumbs_up{make_thumbs_up(320.0f, 240.0f)};
+
+    // Seen just before the camera was lost, a gesture must be held again afterwards
+    ReactionTrigger lost;
+    CHECK(lost.update(thumbs_up, 640, 480, 1000).candidate_id == "thumbs_up");
+    CHECK(lost.lose_hands(1100));
+    CHECK(lost.state().hands_detected == 0);
+    CHECK(!lost.lose_hands(2100)); // nothing new to tell
+    CHECK(!lost.update(thumbs_up, 640, 480, 5000).active);
+    CHECK(!lost.update(thumbs_up, 640, 480, 5700).active);
+    CHECK(lost.update(thumbs_up, 640, 480, 5750).active);
+
+    // A running reaction still ends in time, with and without hands before the outage
+    CHECK(lost.lose_hands(5800) && lost.state().active);
+    CHECK(!lost.lose_hands(5750 + lost.config().duration_ms - 1));
+    CHECK(lost.lose_hands(5750 + lost.config().duration_ms) && !lost.state().active);
+
+    // Late frames are not an outage: a slow camera can still hold a gesture
+    ReactionTrigger slow;
+    slow.update(thumbs_up, 640, 480, 1000);
+    CHECK(!slow.expire_active(1500));
+    CHECK(slow.update(thumbs_up, 640, 480, 2000).active);
+}
+
 } // namespace
 
 int main() {
@@ -1749,6 +1774,7 @@ int main() {
     test_monotonic_manual_cooldown_and_post_dropout_recovery();
     test_wide_hold_and_cooldown_values();
     test_missed_detections_with_hand_skip();
+    test_camera_outage_during_a_gesture();
 
     std::cout << "All 8 Apple hand gesture reaction & server tests passed!\n";
     return 0;

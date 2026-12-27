@@ -431,6 +431,14 @@ bool ReactionTrigger::expire_active(int64_t now_ms) {
     return true;
 }
 
+bool ReactionTrigger::lose_hands(int64_t now_ms) {
+    if (state_.hands_detected == 0) {
+        return expire_active(now_ms);
+    }
+    update({}, 0, 0, now_ms);
+    return true;
+}
+
 ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
                                       int frame_w, int frame_h, int64_t now_ms) {
     if (has_last_ms_ && now_ms < last_ms_) {

@@ -638,6 +638,33 @@ FramingResult AutoFramer::update(const std::vector<FaceBox>& faces, int src_w, i
     return res;
 }
 
+const FramingState& FramingSequence::next(const FramingState& state) {
+    const uint64_t seq = std::max(state.seq, last_.seq + 1);
+    last_ = state;
+    last_.seq = seq;
+    settled_ = false;
+    return last_;
+}
+
+std::optional<FramingState> FramingSequence::settle(bool camera_enabled, bool auto_frame, int64_t now_ms) {
+    if (settled_) {
+        return std::nullopt;
+    }
+    settled_ = true;
+    last_.camera_enabled = camera_enabled;
+    last_.auto_frame = auto_frame;
+    last_.tracking = false;
+    last_.holding = false;
+    last_.motion_vx = 0.0f;
+    last_.motion_vy = 0.0f;
+    last_.motion_energy = 0.0f;
+    last_.face = NormalizedBox{};
+    last_.face_rel = NormalizedBox{};
+    last_.timestamp_ms = now_ms;
+    ++last_.seq;
+    return last_;
+}
+
 std::string framing_state_to_json(const FramingState& st) {
     std::ostringstream os = make_json_stream();
     os << "{"

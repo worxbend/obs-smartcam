@@ -2877,6 +2877,46 @@ void test_framer_time_window_and_thin_sources() {
     }
 }
 
+void test_framing_sequence() {
+    FramingSequence sequence;
+    FramingState state;
+    state.tracking = true;
+    state.x = 0.2f;
+    state.y = 0.1f;
+    state.w = 0.6f;
+    state.h = 0.6f;
+    state.zoom = 1.65f;
+    state.motion_vx = 0.5f;
+    state.motion_vy = -0.3f;
+    state.motion_energy = 0.8f;
+    state.face = {true, 0.5f, 0.5f, 0.2f, 0.3f};
+    state.face_rel = {true, 0.5f, 0.5f, 0.3f, 0.4f};
+    state.timestamp_ms = 1000;
+    state.seq = 10;
+    const FramingState shown = sequence.next(state);
+    CHECK(shown.seq == 10 && shown.tracking && shown.face.valid && shown.motion_energy == 0.8f);
+
+    // No frames: the crop stays, the face and the movement do not
+    const auto settled = sequence.settle(true, false, 1500);
+    CHECK(settled && settled->seq == 11 && settled->timestamp_ms == 1500);
+    CHECK(settled->camera_enabled && !settled->auto_frame);
+    CHECK(!settled->tracking && !settled->holding && !settled->face.valid && !settled->face_rel.valid);
+    CHECK(settled->motion_vx == 0.0f && settled->motion_vy == 0.0f && settled->motion_energy == 0.0f);
+    CHECK(settled->x == 0.2f && settled->y == 0.1f && settled->w == 0.6f && settled->h == 0.6f && settled->zoom == 1.65f);
+    CHECK(!sequence.settle(true, false, 2000)); // once per outage
+
+    // The framer still counts 11, but overlays have seen that number
+    state.seq = 11;
+    CHECK(sequence.next(state).seq == 12);
+    state.seq = 0; // states without a framer have no number of their own
+    CHECK(sequence.next(state).seq == 13);
+    const auto again = sequence.settle(false, true, 3000);
+    CHECK(again && again->seq == 14 && !again->camera_enabled && again->auto_frame);
+
+    // An outage before the first frame
+    CHECK(FramingSequence{}.settle(true, true, 100)->seq == 1);
+}
+
 } // namespace
 
 int main() {
@@ -2898,6 +2938,7 @@ int main() {
     test_post_reset_blink_clamping_motion_and_blending();
     test_motion_reset_invariants();
     test_framer_time_window_and_thin_sources();
+    test_framing_sequence();
 
     std::cout << "All auto-framer, CaptureHealth, JPEG, and decoupled ObsServer tests passed!\n";
     return 0;

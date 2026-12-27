@@ -5,7 +5,6 @@
 #include "capture/v4l2_camera.hpp"
 #include "capture/video_worker.hpp"
 #include "capture/virtual_camera.hpp"
-#include "cli_runtime.hpp"
 #include "features/auto_framer.hpp"
 #include "features/emotion_session.hpp"
 #include "features/emotion_trigger.hpp"
@@ -135,8 +134,6 @@ public:
           emotion_(deps.cfg.trigger, deps.cfg.calibrate_ms, deps.cfg.neutral_bias),
           reaction_trigger_(reaction_config(deps.cfg)) {
         effective_framing_ = auto_framer_.config();
-        last_framing_state_.camera_enabled = cfg_.enable_camera;
-        last_framing_state_.auto_frame = effective_framing_.enabled;
         emotion_active_ = cfg_.enable_emotion && models_.detector && models_.classifier;
         hands_active_ = models_.reactions_active && models_.hand_detector;
         if (emotion_active_ || hands_active_) {
@@ -185,7 +182,7 @@ public:
         FramePool frames;
         std::string grab_err;
         while (!stop_requested()) {
-            poll_control_requests(steady_now_ms());
+            apply_control_requests(steady_now_ms());
 
             if (capture_health_.needs_reopen()) {
                 if (!handle_capture_action(attempt_camera_reopen())) {
@@ -238,11 +235,6 @@ private:
         }
     }
 
-    uint64_t next_framing_seq(uint64_t candidate) {
-        framing_seq_ = std::max(candidate, framing_seq_ + 1);
-        return framing_seq_;
-    }
-
     void start_initial_calibration() {
         if (!cfg_.enable_emotion || !cfg_.calibrate) {
             return;
@@ -251,55 +243,55 @@ private:
         server_.publish_emotion(emotion_.state());
     }
 
-    void poll_control_requests(int64_t poll_ms) {
-        ControlPollContext<AutoFramer, ReactionTrigger, ObsServer>
-            ctx{
-                .emotion_enabled = cfg_.enable_emotion,
-                .camera_enabled = cfg_.video_output_enabled(),
-                .reactions_active = models_.reactions_active,
-                .emotion = emotion_,
-                .auto_framer = auto_framer_,
-                .frame_motion = frame_motion_,
-                .reaction_trigger = reaction_trigger_,
-                .server = server_,
-            };
-        const ControlPollResult applied = apply_control_requests(ctx, poll_ms);
-        if (cfg_.quiet) {
-            return;
+    void apply_control_requests(int64_t now_ms) {
+        if (cfg_.enable_emotion && server_.take_calibrate_request()) {
+            emotion_.start_calibration(now_ms);
+            server_.publish_emotion(emotion_.state());
+            if (!cfg_.quiet) {
+                std::cout << "\nRecalibrating neutral baseline (" << emotion_.calibrator().duration_ms()
+                          << "ms) — look relaxed at your screen...\n";
+            }
         }
-        if (applied.calibration_started) {
-            std::cout << "\nRecalibrating neutral baseline (" << emotion_.calibrator().duration_ms()
-                      << "ms) — look relaxed at your screen...\n";
+        if (cfg_.enable_emotion && server_.take_calibrate_reset_request()) {
+            emotion_.reset_calibration(now_ms);
+            server_.publish_emotion(emotion_.state());
+            if (!cfg_.quiet) {
+                std::cout << "\nNeutral calibration reset.\n";
+            }
         }
-        if (applied.calibration_reset) {
-            std::cout << "\nNeutral calibration reset.\n";
+        if (cfg_.video_output_enabled() && server_.take_framing_reset_request()) {
+            auto_framer_.reset();
+            frame_motion_.reset();
+            if (!cfg_.quiet) {
+                std::cout << "\nAuto-framing reset.\n";
+            }
         }
-        if (applied.framing_reset) {
-            std::cout << "\nAuto-framing reset.\n";
+        if (models_.reactions_active) {
+            const ReactionKind manual = server_.take_manual_reaction_request();
+            if (manual != ReactionKind::None) {
+                reaction_trigger_.trigger_manual(manual, now_ms);
+                server_.publish_reaction(reaction_trigger_.state());
+            }
         }
     }
 
+    // `reopening`: the camera is gone. Otherwise frames are only late: at 1 or 2 FPS every wait for one
+    // looks like a stall, which must not drop results or gestures.
     void settle_capture_loss(int64_t now_ms, bool reopening) {
-        // At 1 or 2 FPS every wait for a frame looks like a stall, so a stall must not drop results.
         if (analysis_ && reopening) {
             analysis_->discard();
         }
-        CaptureLossContext<ReactionTrigger, ObsServer>
-            ctx{
-                .camera_enabled = cfg_.enable_camera,
-                .auto_frame_enabled = effective_framing_.enabled,
-                .emotion_enabled = cfg_.enable_emotion,
-                .reactions_active = models_.reactions_active,
-                .reopening = reopening,
-                .frame_motion = frame_motion_,
-                .emotion = emotion_,
-                .reaction_trigger = reaction_trigger_,
-                .last_framing_state = last_framing_state_,
-                .framing_seq = framing_seq_,
-                .framing_settled = framing_settled_,
-                .publisher = server_,
-            };
-        settle_capture_loss_state(ctx, now_ms);
+        frame_motion_.reset();
+        if (cfg_.enable_emotion && emotion_.settle_capture_loss(now_ms)) {
+            server_.publish_emotion(emotion_.state());
+        }
+        if (models_.reactions_active &&
+            (reopening ? reaction_trigger_.lose_hands(now_ms) : reaction_trigger_.expire_active(now_ms))) {
+            server_.publish_reaction(reaction_trigger_.state());
+        }
+        if (const auto settled = framing_sequence_.settle(cfg_.enable_camera, effective_framing_.enabled, now_ms)) {
+            server_.publish_framing(*settled);
+        }
     }
 
     CaptureAction attempt_camera_reopen() {
@@ -439,9 +431,7 @@ private:
             framing = auto_framer_.update(faces, frame->width, frame->height, now_ms);
             framing.state.camera_enabled = cfg_.enable_camera;
             blend_frame_motion(framing.state, body_motion);
-            framing.state.seq = next_framing_seq(framing.state.seq);
-            last_framing_state_ = framing.state;
-            framing_settled_ = false;
+            framing.state = framing_sequence_.next(framing.state);
             server_.publish_framing(framing.state);
             const FramingState& crop = framing.state;
             reaction_trigger_.set_crop({true, crop.x + crop.w / 2, crop.y + crop.h / 2, crop.w, crop.h});
@@ -459,10 +449,7 @@ private:
             mstate.auto_frame = false;
             blend_frame_motion(mstate, body_motion);
             mstate.timestamp_ms = now_ms;
-            mstate.seq = next_framing_seq(0);
-            last_framing_state_ = mstate;
-            framing_settled_ = false;
-            server_.publish_framing(mstate);
+            server_.publish_framing(framing_sequence_.next(mstate));
         }
         return framing;
     }
@@ -506,8 +493,8 @@ private:
             if (result.hands) {
                 reaction_trigger_.update(*result.hands, fctx.frame->width, fctx.frame->height, fctx.now_ms);
                 server_.publish_reaction(reaction_trigger_.state());
-            } else {
-                expire_reaction_if_elapsed(reaction_trigger_, server_, fctx.now_ms);
+            } else if (reaction_trigger_.expire_active(fctx.now_ms)) {
+                server_.publish_reaction(reaction_trigger_.state());
             }
         }
         telemetry_.record_analysis(result.emotion_ms, result.hands_ms);
@@ -580,9 +567,7 @@ private:
     FrameMotionMeter frame_motion_{};
     EmotionSession emotion_;
     ReactionTrigger reaction_trigger_;
-    FramingState last_framing_state_{};
-    uint64_t framing_seq_ = 0;
-    bool framing_settled_ = false;
+    FramingSequence framing_sequence_{};
     SessionTelemetry telemetry_{};
     uint64_t last_hands_frame_ = 0;
     bool hands_submitted_ = false;
