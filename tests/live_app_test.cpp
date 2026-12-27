@@ -94,11 +94,13 @@ bool is_green(const ofe::FrameRGB& p, int x, int y) {
 }
 
 void test_all_features(const std::string& bin) {
-    App app(bin, {"--calibrate-ms", "60000"}); // starts with a calibration, so long that only a reset ends it
+    App app(bin, {"--watermark", "--calibrate-ms", "60000"}); // starts with a calibration, so long that only a reset ends it
     const std::string health = app.get("/health");
     for (const char* feature : {"emotion", "camera", "auto_frame", "reactions"}) {
         CHECK(health.find("\"" + std::string(feature) + "\":true") != std::string::npos);
     }
+
+    CHECK(app.shows("/watermark.svg", "<path"));
 
     const auto shows_anger = [&] {
         const std::string emotion = app.get("/api/emotion/state");
@@ -154,6 +156,8 @@ void test_background_removal(const std::string& bin) {
     App app(bin, {"--remove-background", "--quiet", "--out-svg", svg_path});
     app.expect("the emotion next to the background removal", [&] { return app.shows("/api/emotion/state", "\"visible\":true"); });
     app.expect("the emotion in the SVG file", svg_has_face);
+    const std::string no_watermark = app.get("/watermark.svg");
+    CHECK(no_watermark.starts_with("<svg") && no_watermark.find("<path") == std::string::npos);
     const ofe::FrameRGB picture = snapshot(app);
     CHECK(is_green(picture, 0, 0) && !is_green(picture, 390, 200)); // the wall is gone, the face is not
     app.stop();
