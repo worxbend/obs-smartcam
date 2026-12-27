@@ -368,11 +368,9 @@ public:
     }
 
 private:
-    // Tolerate one missed hand detection while holding a gesture, even when --hand-skip spaces them out.
     static ofe::ReactionConfig reaction_config(const ofe::AppConfig& cfg) {
-        constexpr int64_t kMissToleranceMsPerSkip = 170; // 2.5 frames at 15 FPS
         ofe::ReactionConfig out = cfg.reactions;
-        out.flicker_ms = std::max(out.flicker_ms, kMissToleranceMsPerSkip * cfg.hand_skip);
+        out.sparse_detections = cfg.hand_skip > 1;
         return out;
     }
 

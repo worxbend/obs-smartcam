@@ -169,10 +169,11 @@ bool validate_reactions_config(const AppConfig& cfg, std::string& err) {
     if (!check_float_range(cfg.hand_conf, 0.0f, 1.0f, "Invalid --hand-conf (expected 0..1)", err)) {
         return false;
     }
-    if (!check_i64_range(cfg.reactions.hold_ms, 0, 600000, "Invalid --reaction-hold-ms (expected 0..600000)", err)) {
+    if (!check_i64_range(cfg.reactions.hold_ms, 0, kMaxReactionHoldMs,
+                         "Invalid --reaction-hold-ms (expected 0..600000)", err)) {
         return false;
     }
-    if (!check_i64_range(cfg.reactions.cooldown_ms, 0, 600000,
+    if (!check_i64_range(cfg.reactions.cooldown_ms, 0, kMaxReactionCooldownMs,
                          "Invalid --reaction-cooldown-ms (expected 0..600000)", err)) {
         return false;
     }
@@ -599,8 +600,9 @@ void print_cli_help(const char* argv0) {
               << "      --frame-lost-ms <ms>      Hold crop after face disappears before zooming out (default: 2000)\n"
               << "      --jpeg-quality <30..98>   MJPEG stream compression quality (default: 85)\n\n"
               << "Hand Gesture Reactions (/reactions):\n"
-              << "      --reaction-hold-ms <ms>   Gesture steady hold time before triggering (default: 750)\n"
-              << "      --reaction-cooldown-ms <ms> Cooldown between triggers (default: 4000)\n"
+              << "      --reaction-hold-ms <ms>   Gesture steady hold time before triggering, 0..600000\n"
+              << "                                (default: 750; 0 = as soon as it is seen)\n"
+              << "      --reaction-cooldown-ms <ms> Cooldown between triggers, 0..600000 (default: 4000; 0 = none)\n"
               << "      --hand-conf <0..1>        BlazePalm detection confidence threshold (default: 0.42)\n"
               << "      --hand-skip <n>           Run hand detection every N frames (default: 1)\n\n"
               << "Emotion Overlay (/emotion and /):\n"

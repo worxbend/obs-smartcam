@@ -12,6 +12,9 @@ namespace ofe {
 
 namespace {
 
+// A hand gone for longer must hold its gesture again, however rarely hands are looked for.
+constexpr int64_t kMaxMissToleranceMs = 3000;
+
 inline float dist2d(const HandPoint& a, const HandPoint& b) {
     return std::hypot(a.x - b.x, a.y - b.y);
 }
@@ -306,8 +309,8 @@ ReactionKind detect_reaction_candidate(const std::vector<HandLandmarks>& hands) 
 }
 
 ReactionTrigger::ReactionTrigger(const ReactionConfig& cfg) : cfg_(cfg) {
-    cfg_.hold_ms = std::clamp<int64_t>(cfg_.hold_ms, 150, 3000);
-    cfg_.cooldown_ms = std::clamp<int64_t>(cfg_.cooldown_ms, 500, 15000);
+    cfg_.hold_ms = std::clamp<int64_t>(cfg_.hold_ms, 0, kMaxReactionHoldMs);
+    cfg_.cooldown_ms = std::clamp<int64_t>(cfg_.cooldown_ms, 0, kMaxReactionCooldownMs);
     cfg_.duration_ms = std::clamp<int64_t>(cfg_.duration_ms, 500, 10000);
     cfg_.flicker_ms = std::clamp<int64_t>(cfg_.flicker_ms, 0, 800);
     cfg_.release_ms = std::clamp<int64_t>(cfg_.release_ms, 100, 3000);
@@ -360,6 +363,30 @@ void ReactionTrigger::update_anchor(const std::vector<HandLandmarks>& hands, con
     }
 }
 
+void ReactionTrigger::track_detection_spacing(int64_t now_ms) {
+    if (last_detection_ms_) {
+        detection_gaps_ms_[next_gap_] =
+            std::min(saturating_sub_i64(now_ms, *last_detection_ms_), kMaxMissToleranceMs);
+        next_gap_ = (next_gap_ + 1) % detection_gaps_ms_.size();
+    }
+    last_detection_ms_ = now_ms;
+}
+
+// 2.5 times the usual spacing covers one missed detection but not two. The median ignores a single
+// stall of the camera.
+int64_t ReactionTrigger::miss_tolerance_ms() const {
+    if (!cfg_.sparse_detections) return cfg_.flicker_ms;
+    std::array<int64_t, 3> gaps = detection_gaps_ms_;
+    std::sort(gaps.begin(), gaps.end());
+    return std::clamp(gaps[1] * 5 / 2, cfg_.flicker_ms, kMaxMissToleranceMs);
+}
+
+float ReactionTrigger::hold_progress(int64_t now_ms) const {
+    const int64_t held = saturating_sub_i64(now_ms, pending_start_ms_);
+    if (held >= cfg_.hold_ms) return 1.0f; // also avoids 0 / 0
+    return std::max(0.0f, static_cast<float>(held) / static_cast<float>(cfg_.hold_ms));
+}
+
 void ReactionTrigger::handle_no_candidate(int64_t now_ms) {
     if (wait_release_) {
         if (!release_tracking_) {
@@ -373,7 +400,7 @@ void ReactionTrigger::handle_no_candidate(int64_t now_ms) {
             release_start_ms_ = 0;
         }
     } else if (pending_ != ReactionKind::None) {
-        if (saturating_sub_i64(now_ms, pending_last_seen_ms_) > cfg_.flicker_ms) {
+        if (saturating_sub_i64(now_ms, pending_last_seen_ms_) > miss_tolerance_ms()) {
             pending_ = ReactionKind::None;
             pending_dropped_ = false;
         } else {
@@ -383,11 +410,7 @@ void ReactionTrigger::handle_no_candidate(int64_t now_ms) {
     state_.candidate_id = reaction_id_str(pending_);
     const bool in_cooldown = (state_.trigger_id > 0) && (now_ms < cooldown_until_ms_);
     state_.hold_progress =
-        (pending_ != ReactionKind::None && !wait_release_ && !in_cooldown)
-            ? std::clamp(static_cast<float>(saturating_sub_i64(now_ms, pending_start_ms_)) /
-                             static_cast<float>(cfg_.hold_ms),
-                         0.0f, 1.0f)
-            : 0.0f;
+        (pending_ != ReactionKind::None && !wait_release_ && !in_cooldown) ? hold_progress(now_ms) : 0.0f;
 }
 
 void ReactionTrigger::fire_pending_reaction(int64_t now_ms) {
@@ -434,6 +457,7 @@ ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
     }
     has_last_ms_ = true;
     last_ms_ = now_ms;
+    track_detection_spacing(now_ms);
 
     const std::array<HandPose, 2> first_poses = update_live_hand_feedback(hands, now_ms);
 
@@ -469,7 +493,7 @@ ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
     }
 
     if (pending_ != ReactionKind::None && pending_dropped_ &&
-        saturating_sub_i64(now_ms, pending_last_seen_ms_) > cfg_.flicker_ms) {
+        saturating_sub_i64(now_ms, pending_last_seen_ms_) > miss_tolerance_ms()) {
         pending_ = ReactionKind::None;
         pending_dropped_ = false;
     }
@@ -484,7 +508,7 @@ ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
         pending_last_seen_ms_ = std::max(pending_last_seen_ms_, now_ms);
         pending_dropped_ = false;
     } else if (is_two_hand_demotion(pending_, cand) &&
-               saturating_sub_i64(now_ms, pending_last_seen_ms_) <= cfg_.flicker_ms) {
+               saturating_sub_i64(now_ms, pending_last_seen_ms_) <= miss_tolerance_ms()) {
         // Ignore brief 1-hand flicker while holding a 2-hand gesture,
         // but do not fire the 2-hand reaction until 2 hands are confirmed again.
         confirmed_this_frame = false;
@@ -497,7 +521,7 @@ ReactionState ReactionTrigger::update(const std::vector<HandLandmarks>& hands,
 
     state_.candidate_id = reaction_id_str(pending_);
     const int64_t held = saturating_sub_i64(now_ms, pending_start_ms_);
-    state_.hold_progress = std::clamp(static_cast<float>(held) / static_cast<float>(cfg_.hold_ms), 0.0f, 1.0f);
+    state_.hold_progress = hold_progress(now_ms);
 
     if (confirmed_this_frame && held >= cfg_.hold_ms) {
         fire_pending_reaction(now_ms);

@@ -681,8 +681,8 @@ void test_pose_rejections_invariance_clamps_and_int64_spans() {
     // (c) ReactionTrigger constructor clamp bounds & flicker_ms == 0
     {
         ReactionConfig lo;
-        lo.hold_ms = 0;
-        lo.cooldown_ms = 0;
+        lo.hold_ms = 150;
+        lo.cooldown_ms = 500;
         lo.duration_ms = 0;
         lo.flicker_ms = -50;
         lo.release_ms = 0;
@@ -708,8 +708,8 @@ void test_pose_rejections_invariance_clamps_and_int64_spans() {
         CHECK(!after_cd.active && after_cd.candidate_id == "balloons");
 
         ReactionConfig hi;
-        hi.hold_ms = 99999;
-        hi.cooldown_ms = 99999;
+        hi.hold_ms = 3000;
+        hi.cooldown_ms = 15000;
         hi.duration_ms = 99999;
         hi.flicker_ms = 99999;
         hi.release_ms = 99999;
@@ -806,14 +806,14 @@ void test_overlap_band_overflow_guards_and_manual_cooldown() {
     }
 
     ReactionConfig raw_cfg;
-    raw_cfg.hold_ms = 50;
-    raw_cfg.cooldown_ms = 99999;
+    raw_cfg.hold_ms = -1;
+    raw_cfg.cooldown_ms = kMaxReactionCooldownMs + 1;
     raw_cfg.duration_ms = 100;
     raw_cfg.flicker_ms = -5;
     raw_cfg.release_ms = 99999;
     ReactionTrigger cfg_trig(raw_cfg);
-    CHECK(cfg_trig.config().hold_ms == 150);
-    CHECK(cfg_trig.config().cooldown_ms == 15000);
+    CHECK(cfg_trig.config().hold_ms == 0);
+    CHECK(cfg_trig.config().cooldown_ms == kMaxReactionCooldownMs);
     CHECK(cfg_trig.config().duration_ms == 500);
     CHECK(cfg_trig.config().flicker_ms == 0);
     CHECK(cfg_trig.config().release_ms == 3000);
@@ -1640,6 +1640,93 @@ void test_monotonic_manual_cooldown_and_post_dropout_recovery() {
     }
 }
 
+// Every value that --reaction-hold-ms and --reaction-cooldown-ms accept is used as given.
+void test_wide_hold_and_cooldown_values() {
+    const auto thumb = make_thumbs_up(350.0f, 360.0f);
+
+    ReactionConfig instant;
+    instant.hold_ms = 0;
+    instant.cooldown_ms = 0;
+    ReactionTrigger t0(instant);
+    CHECK(t0.update({}, 1280, 720, 900).hold_progress == 0.0f);
+    const auto first = t0.update({thumb}, 1280, 720, 1000);
+    CHECK(first.trigger_id == 1 && first.hold_progress == 1.0f);
+    // Without a cooldown the hand must still leave for release_ms before it can fire again.
+    CHECK(t0.update({thumb}, 1280, 720, 1100).trigger_id == 1);
+    CHECK(t0.update({}, 1280, 720, 1200).hold_progress == 0.0f);
+    CHECK(t0.update({}, 1280, 720, 1700).hold_progress == 0.0f);
+    CHECK(t0.update({thumb}, 1280, 720, 1800).trigger_id == 2);
+
+    ReactionConfig slow;
+    slow.hold_ms = 5000;
+    slow.cooldown_ms = 20000;
+    ReactionTrigger t1(slow);
+    t1.update({thumb}, 1280, 720, 0);
+    const auto at3 = t1.update({thumb}, 1280, 720, 3000);
+    CHECK(at3.trigger_id == 0 && std::abs(at3.hold_progress - 0.6f) < 1e-4f);
+    CHECK(t1.update({thumb}, 1280, 720, 5000).trigger_id == 1);
+    t1.update({}, 1280, 720, 5100);
+    t1.update({}, 1280, 720, 5700);
+    CHECK(t1.update({thumb}, 1280, 720, 24999).hold_progress == 0.0f);
+    t1.update({thumb}, 1280, 720, 25000);
+    CHECK(t1.update({thumb}, 1280, 720, 30000).trigger_id == 2);
+}
+
+// With --hand-skip above 1, one missed detection keeps a hold at any spacing; more start it again.
+void test_missed_detections_with_hand_skip() {
+    const auto thumb = make_thumbs_up(350.0f, 360.0f);
+    const auto thumb2 = make_thumbs_up(850.0f, 360.0f);
+    struct Case { int fps, skip; };
+    for (const Case c : {Case{15, 2}, Case{15, 5}, Case{15, 15}, Case{30, 5}, Case{30, 13}, Case{30, 30},
+                         Case{60, 13}, Case{60, 30}, Case{60, 60}}) {
+        ReactionConfig cfg;
+        cfg.sparse_detections = true;
+        cfg.hold_ms = 5000LL * c.skip / c.fps; // five detections
+        const auto at = [&](int i) { return 1000LL * i * c.skip / c.fps; };
+        // Detections 0-3 see nothing and the gesture starts at 4; `missed` ones from 6 on do not see it.
+        const auto fired_at = [&](int missed, const std::vector<HandLandmarks>& seen_when_missed) {
+            ReactionTrigger t(cfg);
+            for (int i = 0; i < 40; ++i) {
+                const bool miss = i >= 6 && i < 6 + missed;
+                const auto hands = i < 4 ? std::vector<HandLandmarks>{}
+                                   : miss ? seen_when_missed : std::vector<HandLandmarks>{thumb, thumb2};
+                if (t.update(hands, 1280, 720, at(i)).trigger_id > 0) return i;
+            }
+            return -1;
+        };
+        CHECK(fired_at(0, {}) == 9);
+        CHECK(fired_at(1, {}) == 9);
+        CHECK(fired_at(1, {thumb}) == 9); // one of the two hands missed
+        // Gone for several detections: a full hold after the return, never at once.
+        for (int missed = 2; missed < 12; ++missed) CHECK(fired_at(missed, {}) == 6 + missed + 5);
+    }
+
+    // The wait for a hand is limited even when detections are very rare.
+    ReactionConfig cfg;
+    cfg.sparse_detections = true;
+    ReactionTrigger rare(cfg);
+    for (const int64_t t : {0, 5000, 10000}) rare.update({}, 1280, 720, t);
+    rare.update({thumb}, 1280, 720, 15000);
+    rare.update({}, 1280, 720, 20000);
+    CHECK(rare.update({thumb}, 1280, 720, 25000).trigger_id == 0);
+
+    // One stall of the camera does not stretch the tolerance.
+    ReactionTrigger stalled(cfg);
+    for (const int64_t t : {0, 300, 600}) stalled.update({}, 1280, 720, t);
+    stalled.update({thumb}, 1280, 720, 3000);
+    stalled.update({}, 1280, 720, 3300);
+    stalled.update({}, 1280, 720, 3600);
+    CHECK(stalled.update({thumb}, 1280, 720, 3900).hold_progress == 0.0f);
+
+    // Looking at every frame keeps the fixed tolerance.
+    cfg.sparse_detections = false;
+    ReactionTrigger every(cfg);
+    for (const int64_t t : {0, 200, 400}) every.update({}, 1280, 720, t);
+    every.update({thumb}, 1280, 720, 600);
+    CHECK(every.update({}, 1280, 720, 800).candidate_id == "thumbs_up");
+    CHECK(every.update({}, 1280, 720, 861).candidate_id == "none");
+}
+
 } // namespace
 
 int main() {
@@ -1658,6 +1745,8 @@ int main() {
     test_trigger_manual_normalization_and_watermark();
     test_thumb_geometric_gates_and_mixed_rock_on_fallback();
     test_monotonic_manual_cooldown_and_post_dropout_recovery();
+    test_wide_hold_and_cooldown_values();
+    test_missed_detections_with_hand_skip();
 
     std::cout << "All 8 Apple hand gesture reaction & server tests passed!\n";
     return 0;

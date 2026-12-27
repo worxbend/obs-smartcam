@@ -276,8 +276,8 @@ If background removal fails while running, only the new background is shown, nev
 ### Hand Gesture Reactions (`/reactions`)
 | Flag | Default | Description |
 |---|---|---|
-| `--reaction-hold-ms <ms>` | `750` | Steady gesture hold duration before firing |
-| `--reaction-cooldown-ms <ms>` | `4000` | Minimum cooldown between triggers |
+| `--reaction-hold-ms <ms>` | `750` | Steady gesture hold duration before firing (`0`..`600000`; `0` fires as soon as the gesture is seen) |
+| `--reaction-cooldown-ms <ms>` | `4000` | Minimum cooldown between triggers (`0`..`600000`; `0` = none, but the gesture must still be released first) |
 | `--hand-conf <0..1>` | `0.42` | BlazePalm palm detection threshold |
 | `--hand-skip <n>` | `1` | Run hand detection at most every N frames. Emotion and hands run on their own thread, up to ~15 times per second, so values above `2` are needed to lower GPU cost further |
 
