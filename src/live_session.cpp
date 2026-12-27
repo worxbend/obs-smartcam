@@ -14,16 +14,14 @@
 #include "overlay/overlay_renderer.hpp"
 #include "overlay/watermark.hpp"
 #include "server/obs_server.hpp"
+#include "session_console.hpp"
 #include "vision/frame_sharpener.hpp"
 #include "vision/analysis_worker.hpp"
 
 #include <algorithm>
 #include <chrono>
-#include <cinttypes>
-#include <cmath>
 #include <csignal>
 #include <cstdint>
-#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -64,148 +62,6 @@ bool sleep_interruptible_ms(int64_t duration_ms) {
 bool open_camera(V4L2Camera& camera, const AppConfig& cfg, const std::string& device_path, std::string& err) {
     return cfg.replay_path.empty() ? camera.open(device_path, cfg.width, cfg.height, cfg.fps, err)
                                    : camera.open_replay(cfg.replay_path, cfg.fps, err);
-}
-
-struct StartupBannerInfo {
-    std::string device_path;
-    int out_w = 0;
-    int out_h = 0;
-    bool reactions_active = false;
-    AutoFrameConfig framing{};
-    TriggerConfig trigger{};
-    ReactionConfig reactions{};
-    int64_t calibrate_ms = 0;
-    const VirtualCamera* virtual_cam = nullptr;
-};
-
-void print_startup_banner(const AppConfig& cfg,
-                          const StartupBannerInfo& info,
-                          const V4L2Camera& camera,
-                          const ObsServer& server) {
-    std::cout << "Camera opened : " << info.device_path << " (" << camera.width() << "x" << camera.height()
-              << " @ " << camera.fps() << " FPS, " << camera.pixel_format() << ")\n";
-    if (const MjpegReplay* replay = camera.replay()) {
-        // scripts/bench.py maps event timestamps to clip positions with this.
-        std::cout << "Replay        : " << replay->frame_count() << " frames, started at "
-                  << std::chrono::duration_cast<std::chrono::milliseconds>(replay->start().time_since_epoch()).count() << " ms\n";
-    }
-    if (cfg.enable_camera) {
-        std::cout << "Camera module : ON | auto-frame=" << (info.framing.enabled ? "ON" : "OFF")
-                  << " (" << info.out_w << "x" << info.out_h << ", fill="
-                  << std::lround(info.framing.face_fill * 100.0f)
-                  << "%, zoom=" << info.framing.min_zoom << "x.." << info.framing.max_zoom
-                  << "x, q=" << cfg.jpeg_quality << ")\n";
-    } else {
-        std::cout << "Camera module : OFF (--no-camera)\n";
-    }
-    if (info.virtual_cam) {
-        std::cout << "Virtual camera: ";
-        if (info.virtual_cam->active()) {
-            std::cout << "ON | " << info.virtual_cam->label();
-        } else {
-            std::cout << "unavailable, retrying in background";
-        }
-        std::cout << " | auto-frame=" << (info.framing.enabled ? "ON" : "OFF")
-                  << " (" << info.out_w << "x" << info.out_h << ")"
-                  << " | reactions=" << (cfg.virtual_cam_reactions && info.reactions_active ? "ON" : "OFF")
-                  << " emotion=" << (cfg.virtual_cam_emotion ? "ON" : "OFF") << "\n";
-    }
-    if (cfg.enable_emotion) {
-        std::cout << "Emotion module: ON | threshold=" << std::lround(info.trigger.threshold * 100.0f) << "%"
-                  << " hysteresis=" << std::lround(info.trigger.hysteresis * 100.0f) << "%"
-                  << " hold=" << info.trigger.hold_ms << "ms smooth=" << info.trigger.smooth_alpha << "\n";
-    } else {
-        std::cout << "Emotion module: OFF (--no-emotion)\n";
-    }
-    if (info.reactions_active) {
-        std::cout << "Reactions mod : ON | hold=" << info.reactions.hold_ms << "ms cooldown="
-                  << info.reactions.cooldown_ms << "ms hand_skip=" << cfg.hand_skip << "\n";
-    } else {
-        std::cout << "Reactions mod : OFF\n";
-    }
-
-    if (!cfg.host.starts_with("127.")) {
-        std::cout << std::flush;
-        std::cerr << "Warning: --host " << cfg.host << " lets anyone who can reach this port "
-                  << (cfg.enable_camera ? "watch your webcam and " : "") << "use the controls; there is no login\n";
-    }
-    std::cout << "OBS Browser Source URLs:\n";
-    if (cfg.enable_camera) {
-        std::cout << "  Auto-framed cam : " << server.base_url() << "camera?mirror=1\n"
-                  << "    (options: ?shape=circle|rounded|fluid | ?fit=contain | ?debug=1)\n"
-                  << "  Raw MJPEG feed  : " << server.base_url() << "video  (snapshot: "
-                  << server.base_url() << "snapshot.jpg)\n";
-    }
-    if (cfg.enable_emotion) {
-        std::cout << "  Emotion overlay : " << server.base_url() << "emotion\n"
-                  << "    (options: ?label=1 | ?track=1&framed=1&mirror=1 | ?debug=1&label=1; alias: "
-                  << server.base_url() << ")\n";
-    }
-    if (info.reactions_active) {
-        std::cout << "  Reactions fx    : " << server.base_url() << "reactions?framed=1&mirror=1\n"
-                  << "    (options: ?debug=1 -> keys 1-8 preview | POST /api/reactions/trigger?name=fireworks)\n";
-    }
-    std::cout << "  All in one      : " << server.base_url() << "all  (preview in a normal browser tab)\n";
-    std::cout << "  Fluid mask      : " << server.base_url() << "mask\n";
-    if (cfg.enable_emotion && !cfg.out_svg.empty()) {
-        std::cout << "OBS Image SVG : " << cfg.out_svg << "\n";
-    }
-    if (cfg.enable_emotion && cfg.calibrate) {
-        std::cout << "Calibration   : starting neutral calibration (" << info.calibrate_ms
-                  << "ms) — look relaxed at your screen...\n";
-    }
-    std::cout << "Press Ctrl+C to stop.\n" << std::flush;
-}
-
-struct LiveStatus {
-    uint64_t frame_count = 0;
-    bool has_detector = false;
-    bool reactions_active = false;
-    double det_ms_ema = 0.0;
-    double emo_ms_ema = 0.0;
-    double hand_ms_ema = 0.0;
-    double fps = 0.0; // measured, not derived from inference times
-    int video_clients = 0;
-    float zoom = 1.0f;
-    int calibration_samples = 0;
-    const VirtualCamera* virtual_cam = nullptr;
-    const EmotionState* emo_state = nullptr;
-    const ReactionState* reaction_state = nullptr;
-};
-
-void print_live_status(const AppConfig& cfg, const LiveStatus& st) {
-    std::printf("\r[frame %5" PRIu64 "]", st.frame_count);
-    if (st.has_detector) std::printf(" det=%.1fms", st.det_ms_ema);
-    if (cfg.enable_emotion) std::printf(" emo=%.1fms", st.emo_ms_ema);
-    if (st.reactions_active) std::printf(" hand=%.1fms", st.hand_ms_ema);
-    std::printf(" (%.0f FPS)", st.fps);
-    if (cfg.enable_camera) {
-        std::printf(" | cam=%d zoom=%.2fx", st.video_clients, st.zoom);
-    }
-    if (st.virtual_cam) {
-        std::printf(" | vcam=%s", st.virtual_cam->active() ? "on" : "retrying");
-    }
-    if (st.reactions_active && st.reaction_state) {
-        std::printf(" | h=%d %-11s", st.reaction_state->hands_detected,
-                    st.reaction_state->active ? st.reaction_state->reaction_id.c_str()
-                                              : st.reaction_state->candidate_id.c_str());
-    }
-    if (cfg.enable_emotion && st.emo_state) {
-        char status_buf[64];
-        if (st.emo_state->calibrating) {
-            std::snprintf(status_buf, sizeof(status_buf), "CALIBRATING (%d)", st.calibration_samples);
-        } else if (st.emo_state->visible) {
-            std::snprintf(status_buf, sizeof(status_buf), "%s %s %d%%",
-                          st.emo_state->emotion.c_str(),
-                          st.emo_state->emoji.c_str(),
-                          static_cast<int>(st.emo_state->confidence * 100));
-        } else {
-            std::snprintf(status_buf, sizeof(status_buf), "hidden");
-        }
-        std::printf(" | emo: %-18s", status_buf);
-    }
-    std::printf("   ");
-    std::fflush(stdout);
 }
 
 enum class CaptureAction {
@@ -362,7 +218,7 @@ public:
             process_analysis(LiveFrameContext{frame, det.faces, framing, now_ms});
             update_telemetry_and_print(det.elapsed_ms, framing.state.zoom, now_ms);
 
-            if (cfg_.max_frames > 0 && frame_count_ >= static_cast<uint64_t>(cfg_.max_frames)) {
+            if (cfg_.max_frames > 0 && telemetry_.frame_count >= static_cast<uint64_t>(cfg_.max_frames)) {
                 break;
             }
         }
@@ -561,7 +417,7 @@ private:
             case CaptureAction::Stopped:
                 return false;
             case CaptureAction::Reconnected:
-                last_frame_ms_ = 0; // the outage is not a frame interval, so keep it out of the FPS display
+                telemetry_.skip_interval();
                 return sync_video_worker_dimensions();
             case CaptureAction::Retry:
                 return true;
@@ -668,8 +524,7 @@ private:
                 expire_reaction_if_elapsed(reaction_trigger_, server_, fctx.now_ms);
             }
         }
-        update_ema(emo_ms_ema_, result.emotion_ms);
-        update_ema(hand_ms_ema_, result.hands_ms);
+        telemetry_.record_analysis(result.emotion_ms, result.hands_ms);
 
         if (!analysis_->ready(fctx.now_ms)) {
             return;
@@ -681,13 +536,13 @@ private:
                 fctx.frame->width, fctx.frame->height);
         }
         request.hands = hands_active_ &&
-                        (!hands_submitted_ || frame_count_ - last_hands_frame_ >= static_cast<uint64_t>(cfg_.hand_skip));
+                        (!hands_submitted_ || telemetry_.frame_count - last_hands_frame_ >= static_cast<uint64_t>(cfg_.hand_skip));
         if (!request.emotion_roi && !request.hands) {
             return;
         }
         if (request.hands) {
             hands_submitted_ = true;
-            last_hands_frame_ = frame_count_;
+            last_hands_frame_ = telemetry_.frame_count;
         }
         analysis_->submit(fctx.frame, request, fctx.now_ms);
     }
@@ -709,7 +564,7 @@ private:
             emotion_state_ = emotion_trigger_.update_no_face(fctx.now_ms);
             emotion_state_.calibrating = !finished;
             if (finished && !cfg_.quiet) {
-                print_calibration_result();
+                print_calibration_result(calibrator_);
             }
         } else if (prediction) {
             const EmotionPrediction pred =
@@ -728,43 +583,13 @@ private:
         server_.publish_emotion(emotion_state_);
     }
 
-    void print_calibration_result() const {
-        const auto& b = calibrator_.baseline();
-        int max_idx = 0;
-        for (int i = 1; i < kNumEmotions; ++i) {
-            if (b[i] > b[max_idx]) max_idx = i;
-        }
-        std::printf("\nCalibration complete (%d samples, removed %s resting bias %.2f)\n",
-                    calibrator_.sample_count(),
-                    kEmotionNames[max_idx],
-                    static_cast<double>(b[max_idx]));
-        std::fflush(stdout);
-    }
-
-    static void update_ema(double& ema, double sample) {
-        if (sample > 0.0) {
-            ema = (ema == 0.0) ? sample : (0.85 * ema + 0.15 * sample);
-        }
-    }
-
     void update_telemetry_and_print(double det_ms, float zoom, int64_t now_ms) {
-        update_ema(det_ms_ema_, det_ms);
-        if (last_frame_ms_ > 0) {
-            update_ema(frame_ms_ema_, static_cast<double>(now_ms - last_frame_ms_));
-        }
-        last_frame_ms_ = now_ms;
-        ++frame_count_;
-
-        if (!cfg_.quiet && (now_ms - last_print_ms_ >= 200)) {
-            last_print_ms_ = now_ms;
+        telemetry_.record_frame(det_ms, now_ms);
+        if (!cfg_.quiet && telemetry_.print_due(now_ms)) {
             print_live_status(cfg_, LiveStatus{
-                frame_count_,
+                telemetry_,
                 models_.detector != nullptr,
                 models_.reactions_active,
-                det_ms_ema_,
-                emo_ms_ema_,
-                hand_ms_ema_,
-                frame_ms_ema_ > 0.0 ? 1000.0 / frame_ms_ema_ : 0.0,
                 server_.video_client_count(),
                 zoom,
                 calibrator_.sample_count(),
@@ -796,13 +621,7 @@ private:
     FramingState last_framing_state_{};
     uint64_t framing_seq_ = 0;
     bool framing_settled_ = false;
-    uint64_t frame_count_ = 0;
-    double det_ms_ema_ = 0.0;
-    double emo_ms_ema_ = 0.0;
-    double hand_ms_ema_ = 0.0;
-    double frame_ms_ema_ = 0.0;
-    int64_t last_frame_ms_ = 0;
-    int64_t last_print_ms_ = 0;
+    SessionTelemetry telemetry_{};
     uint64_t last_hands_frame_ = 0;
     bool hands_submitted_ = false;
     bool emotion_active_ = false;

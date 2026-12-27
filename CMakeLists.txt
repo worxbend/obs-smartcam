@@ -238,6 +238,7 @@ add_library(obs_smartcam_app STATIC
     src/live_session.cpp
     src/model_loading.cpp
     src/models_dir.cpp
+    src/session_console.cpp
     src/single_image.cpp
 )
 target_include_directories(obs_smartcam_app PUBLIC src)
