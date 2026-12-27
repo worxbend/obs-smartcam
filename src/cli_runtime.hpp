@@ -11,10 +11,6 @@
 
 namespace ofe {
 
-inline int sanitize_emotion_index(int index) {
-    return (index >= 0 && index < kNumEmotions) ? index : kNeutralEmotionIndex;
-}
-
 inline bool emotion_state_changed(const EmotionState& prev, const EmotionState& next) {
     return prev.enabled != next.enabled ||
            prev.visible != next.visible ||

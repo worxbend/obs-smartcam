@@ -2,6 +2,7 @@
 #include "cli_runtime.hpp"
 #include "device_select.hpp"
 #include "models_dir.hpp"
+#include "single_image.hpp"
 #include "test_hands.hpp"
 #include "test_http_helpers.hpp"
 #include "test_process.hpp"

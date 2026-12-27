@@ -236,7 +236,9 @@ add_library(obs_smartcam_app STATIC
     src/app_runtime.cpp
     src/device_select.cpp
     src/live_session.cpp
+    src/model_loading.cpp
     src/models_dir.cpp
+    src/single_image.cpp
 )
 target_include_directories(obs_smartcam_app PUBLIC src)
 target_link_libraries(obs_smartcam_app PUBLIC obs_smartcam_core obs_smartcam_capture obs_smartcam_vision Threads::Threads)
