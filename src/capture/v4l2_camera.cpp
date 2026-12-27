@@ -262,14 +262,14 @@ bool parse_video_device_number(std::string_view name, uint64_t& out_num) {
 
 } // namespace
 
-std::vector<VideoDeviceInfo> list_video_devices() {
+std::vector<VideoDeviceInfo> list_video_devices(const std::string& dev_dir) {
     struct VideoNode {
         uint64_t dev_num = 0;
         std::string path;
     };
     std::vector<VideoNode> nodes;
     std::error_code ec;
-    std::filesystem::directory_iterator it("/dev", ec);
+    std::filesystem::directory_iterator it(dev_dir, ec);
     const std::filesystem::directory_iterator end;
     for (; !ec && it != end; it.increment(ec)) {
         const auto name = it->path().filename().string();

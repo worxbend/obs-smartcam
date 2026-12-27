@@ -166,33 +166,6 @@ int main() {
         CHECK(!cam.disconnected());
         CHECK(cam.width() == 0 && cam.height() == 0 && cam.bytesperline() == 0);
 
-        // list_video_devices() is non-throwing, deterministic across calls, filters strictly to /dev/video<digits>, and sorts numerically
-        {
-            const auto devs = list_video_devices();
-            const auto devs2 = list_video_devices();
-            CHECK(devs.size() == devs2.size());
-            uint64_t prev_num = 0;
-            std::string prev_path;
-            for (size_t i = 0; i < devs.size(); ++i) {
-                CHECK(devs[i].index == static_cast<int>(i));
-                CHECK(devs[i].index == devs2[i].index);
-                CHECK(devs[i].path == devs2[i].path);
-                CHECK(!devs[i].name.empty());
-                const auto fname = std::filesystem::path(devs[i].path).filename().string();
-                CHECK(fname.rfind("video", 0) == 0 && fname.size() > 5);
-                uint64_t num = 0;
-                for (size_t k = 5; k < fname.size(); ++k) {
-                    CHECK(fname[k] >= '0' && fname[k] <= '9');
-                    num = num * 10 + static_cast<uint64_t>(fname[k] - '0');
-                }
-                if (i > 0) {
-                    CHECK(num > prev_num || (num == prev_num && devs[i].path > prev_path));
-                }
-                prev_num = num;
-                prev_path = devs[i].path;
-            }
-        }
-
         FrameRGB frame;
         CHECK(!cam.grab_rgb(frame, 10, err));
         CHECK(err == "Camera not open");

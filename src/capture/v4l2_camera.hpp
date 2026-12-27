@@ -28,7 +28,7 @@ struct FrameRGB {
 };
 
 // Enumerate Linux V4L2 video capture devices (skips metadata-only nodes).
-std::vector<VideoDeviceInfo> list_video_devices();
+std::vector<VideoDeviceInfo> list_video_devices(const std::string& dev_dir = "/dev");
 
 // Decode a JPEG image file from disk into RGB24 (useful for offline --image testing).
 bool load_jpeg_file(const std::string& path, FrameRGB& out, std::string& err);

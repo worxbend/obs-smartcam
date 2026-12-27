@@ -329,6 +329,9 @@ function(smartcam_add_test name)
     endif()
 endfunction()
 
+# For tests that use tests/fake_v4l2.cpp
+set(SMARTCAM_FAKE_V4L2_LINK_FLAGS -Wl,--wrap=ioctl,--wrap=mmap,--wrap=poll)
+
 enable_testing()
 smartcam_add_test(trigger_test
     LIBS obs_smartcam_core
@@ -358,6 +361,12 @@ smartcam_add_test(capture_vision_test
     LIBS obs_smartcam_core obs_smartcam_capture
     LABELS capture tsan_safe
 )
+smartcam_add_test(v4l2_camera_test
+    SOURCES tests/v4l2_camera_test.cpp tests/fake_v4l2.cpp
+    LIBS obs_smartcam_capture
+    LABELS capture tsan_safe
+)
+target_link_options(v4l2_camera_test PRIVATE ${SMARTCAM_FAKE_V4L2_LINK_FLAGS})
 smartcam_add_test(main_cli_test
     LIBS obs_smartcam_capture
     DEFS SMARTCAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
