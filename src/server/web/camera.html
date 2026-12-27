@@ -95,6 +95,10 @@
 <canvas id="minimap" width="176" height="99"></canvas>
 <script>
 (() => {
+  // @include util.js
+  // @include live_events.js
+  // @include motion_input.js
+
   const params = new URLSearchParams(window.location.search);
   const SHAPES = ["", "circle", "rounded", "fluid", "flame", "fireball"];
   const PALETTE_KEYS = ["fire", "blue", "plasma", "emerald", "void"];
@@ -103,18 +107,6 @@
   const containMode = params.get("fit") === "contain";
   let shape = (params.get("shape") || "").toLowerCase();
   if (!SHAPES.includes(shape)) shape = "";
-
-  function parseNum(raw, fallback) {
-    if (typeof raw !== "string") return fallback;
-    const s = raw.trim();
-    if (s === "") return fallback;
-    const v = Number(s);
-    return Number.isFinite(v) ? v : fallback;
-  }
-  function clamp(v, lo, hi) {
-    if (typeof v !== "number" || Number.isNaN(v)) return lo;
-    return v < lo ? lo : v > hi ? hi : v;
-  }
 
   const radiusParam = params.get("radius");
   const debugMode = params.get("debug") === "1";
@@ -322,7 +314,6 @@
     debugHud.textContent = "Connecting to /video ...";
   }
 
-  let destroyed = false;
   let cameraEnabled = true;
   let sawCameraStatus = false;
   let streamTimer = null;
@@ -347,14 +338,14 @@
   }
 
   function scheduleStreamRetry(myGen) {
-    if (destroyed || document.hidden || !cameraEnabled || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
+    if (!pageActive() || !cameraEnabled || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
     streamActive = false;
     if (streamTimer !== null) return;
     const delay = streamDelayMs;
     streamDelayMs = Math.min(3000, streamDelayMs * 2);
     streamTimer = setTimeout(() => {
       streamTimer = null;
-      if (myGen !== streamGen || destroyed || document.hidden || !cameraEnabled) return;
+      if (myGen !== streamGen || !pageActive() || !cameraEnabled) return;
       startStream();
     }, delay);
   }
@@ -373,7 +364,7 @@
   }
 
   function startStream(forceRestart = false) {
-    if (destroyed || document.hidden || !cameraEnabled) return;
+    if (!pageActive() || !cameraEnabled) return;
     if (streamActive && !forceRestart) return;
     if (forceRestart) {
       stopStream();
@@ -387,7 +378,7 @@
     expectedSrc = nextSrc;
     streamActive = true;
     cam.onload = () => {
-      if (destroyed || document.hidden || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
+      if (!pageActive() || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
       streamDelayMs = 500;
       shareAspectWithAllPage();
     };
@@ -396,19 +387,6 @@
     cam.onabort = onStreamFail;
     cam.src = nextSrc;
   }
-
-  window.addEventListener("online", () => {
-    if (destroyed || document.hidden) return;
-    if (cameraEnabled) {
-      streamDelayMs = 500;
-      startStream(true);
-      sseHadError = false;
-    }
-    if (!es) {
-      sseDelayMs = 500;
-      connectSse();
-    }
-  });
 
   // Movement-reactive fluid / flame / fireball physics & VFX engine
   const fluidModes = [
@@ -422,10 +400,9 @@
   const phys = {
     rawVx: 0, rawVy: 0, rawEnergy: 0,
     vx: 0, vy: 0, energy: 0, surge: 0,
-    sloshX: 0, sloshY: 0, sloshVx: 0, sloshVy: 0,
-    lastMotionTs: 0,
-    prevFaceValid: false, prevFaceX: 0.5, prevFaceY: 0.5, prevFaceTs: 0
+    sloshX: 0, sloshY: 0, sloshVx: 0, sloshVy: 0
   };
+  const motionInput = createMotionInput(phys, motionGain);
 
   const MAX_PARTICLES = 130;
   const particles = [];
@@ -629,21 +606,7 @@
     const dt = Math.min(0.05, Math.max(0.001, (now - fxLastTs) * 0.001));
     fxLastTs = now;
 
-    // Decay stale SSE motion samples when framing updates pause
-    if (phys.lastMotionTs > 0 && now - phys.lastMotionTs > 450) {
-      const dec = Math.exp(-dt * 6.5);
-      phys.rawVx *= dec;
-      phys.rawVy *= dec;
-      phys.rawEnergy *= dec;
-      if (phys.rawEnergy < 0.001 && Math.abs(phys.rawVx) < 0.001 && Math.abs(phys.rawVy) < 0.001) {
-        phys.rawVx = 0;
-        phys.rawVy = 0;
-        phys.rawEnergy = 0;
-      }
-      if (now - phys.lastMotionTs > 1000) {
-        phys.prevFaceValid = false;
-      }
-    }
+    motionInput.fadeWhenStale(now, dt);
 
     // Smooth movement physics
     const prevE = phys.energy;
@@ -760,7 +723,7 @@
       updateAndDrawParticles(frontCtx, canvasPts, r0, dt, fxPhase, act, pal, true);
     }
 
-    if (!document.hidden && !destroyed && isDynamicShape(shape)) {
+    if (pageActive() && isDynamicShape(shape)) {
       fxRaf = requestAnimationFrame(drawDynamicMask);
     } else {
       fxRaf = null;
@@ -768,7 +731,7 @@
   }
 
   function startDynamicMask() {
-    if (!isDynamicShape(shape) || fxRaf !== null || destroyed || document.hidden) return;
+    if (!isDynamicShape(shape) || fxRaf !== null || !pageActive()) return;
     fxLastTs = performance.now();
     fxRaf = requestAnimationFrame(drawDynamicMask);
   }
@@ -780,10 +743,6 @@
   }
 
   // Framing SSE channel (keeps /video recovery active across server restarts; data gated by needsFramingData)
-  let es = null;
-  let connGen = 0;
-  let sseRetryTimer = null;
-  let sseDelayMs = 500;
   let sseHadError = false;
 
   function needsFramingData() {
@@ -833,16 +792,8 @@
     }
   }
 
-  function resetMotionInput() {
-    phys.rawVx = 0;
-    phys.rawVy = 0;
-    phys.rawEnergy = 0;
-    phys.lastMotionTs = 0;
-    phys.prevFaceValid = false;
-  }
-
   function resetPhysicsState() {
-    resetMotionInput();
+    motionInput.reset();
     phys.vx = 0;
     phys.vy = 0;
     phys.energy = 0;
@@ -869,38 +820,7 @@
   }
 
   function applyFraming(st) {
-    if (!st || typeof st !== "object") return;
-
-    if (motionEnabled) {
-      if (st.motion && typeof st.motion.energy === "number" && Number.isFinite(st.motion.energy)) {
-        const signX = mirrorMode ? -1 : 1;
-        const mvx = typeof st.motion.vx === "number" && Number.isFinite(st.motion.vx) ? st.motion.vx : 0;
-        const mvy = typeof st.motion.vy === "number" && Number.isFinite(st.motion.vy) ? st.motion.vy : 0;
-        phys.rawVx = clamp(mvx * signX * motionGain, -1.5, 1.5);
-        phys.rawVy = clamp(mvy * motionGain, -1.5, 1.5);
-        phys.rawEnergy = clamp(st.motion.energy * motionGain, 0.0, 1.2);
-        phys.lastMotionTs = performance.now();
-        phys.prevFaceValid = false;
-      } else if (st.face && st.face.valid && Number.isFinite(st.face.x) && Number.isFinite(st.face.y)) {
-        const now = performance.now();
-        if (phys.prevFaceValid && now > phys.prevFaceTs) {
-          const dt = Math.max(0.01, (now - phys.prevFaceTs) * 0.001);
-          const signX = mirrorMode ? -1 : 1;
-          const rvx = Math.tanh(((st.face.x - phys.prevFaceX) / dt) * 1.4) * signX;
-          const rvy = Math.tanh(((st.face.y - phys.prevFaceY) / dt) * 1.4);
-          phys.rawVx = clamp(rvx * motionGain, -1.5, 1.5);
-          phys.rawVy = clamp(rvy * motionGain, -1.5, 1.5);
-          phys.rawEnergy = clamp(Math.hypot(rvx, rvy) * motionGain, 0.0, 1.2);
-        }
-        phys.prevFaceValid = true;
-        phys.prevFaceX = st.face.x;
-        phys.prevFaceY = st.face.y;
-        phys.prevFaceTs = now;
-        phys.lastMotionTs = now;
-      } else {
-        resetMotionInput();
-      }
-    }
+    if (motionEnabled) motionInput.read(st, mirrorMode);
 
     if (!debugMode) return;
     if (st.camera_enabled === false) {
@@ -923,29 +843,8 @@
     renderMinimap(st);
   }
 
-  function disconnectSse() {
-    connGen += 1;
-    if (sseRetryTimer !== null) {
-      clearTimeout(sseRetryTimer);
-      sseRetryTimer = null;
-    }
-    if (es) {
-      es.close();
-      es = null;
-    }
-    resetMotionInput();
-  }
-
-  function connectSse() {
-    if (destroyed || document.hidden) return;
-    disconnectSse();
-    const myGen = connGen;
-
-    const src = new EventSource("/api/framing/events");
-    es = src;
-    src.onopen = () => {
-      if (myGen !== connGen || destroyed || es !== src) { src.close(); return; }
-      sseDelayMs = 500;
+  const framingEvents = createEventStream("/api/framing/events", {
+    onOpen() {
       sawCameraStatus = false;
       if (sseHadError) {
         sseHadError = false;
@@ -955,38 +854,18 @@
           startStream(true);
         }
       }
-    };
-    src.onmessage = (ev) => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      if (sawCameraStatus) {
-        if (!needsFramingData()) return;
-      }
-      try {
-        const st = JSON.parse(ev.data);
-        if (!st || typeof st !== "object") return;
-        sawCameraStatus = true;
-        if (typeof st.camera_enabled === "boolean") {
-          syncCameraEnabled(st.camera_enabled);
-        }
-        if (!needsFramingData()) return;
-        applyFraming(st);
-      } catch {}
-    };
-    src.onerror = () => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      src.close();
-      es = null;
+    },
+    onState(st) {
+      if (!st || typeof st !== "object" || (sawCameraStatus && !needsFramingData())) return;
+      sawCameraStatus = true;
+      syncCameraEnabled(st.camera_enabled);
+      if (needsFramingData()) applyFraming(st);
+    },
+    onError() {
       sseHadError = true;
-      resetMotionInput();
-      if (sseRetryTimer !== null) {
-        clearTimeout(sseRetryTimer);
-        sseRetryTimer = null;
-      }
-      const delay = sseDelayMs;
-      sseDelayMs = Math.min(5000, sseDelayMs * 2);
-      sseRetryTimer = setTimeout(() => { sseRetryTimer = null; connectSse(); }, delay);
-    };
-  }
+      motionInput.reset();
+    }
+  });
 
   function clearFxCanvases() {
     if (cw > 0 && ch > 0) {
@@ -995,43 +874,30 @@
     }
   }
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
+  watchPage({
+    start() {
+      streamDelayMs = 500;
+      resizeFx();
+      startStream();
+      startDynamicMask();
+      framingEvents.connect();
+    },
+    stop() {
       sseHadError = false;
       stopStream();
       stopDynamicMask();
       particles.length = 0;
       clearFxCanvases();
       resetPhysicsState();
-      disconnectSse();
-    } else {
-      streamDelayMs = 500;
-      sseDelayMs = 500;
-      resizeFx();
-      startStream();
-      startDynamicMask();
-      connectSse();
-    }
-  });
-
-  window.addEventListener("pagehide", (ev) => {
-    if (!ev || !ev.persisted) destroyed = true;
-    sseHadError = false;
-    stopStream();
-    stopDynamicMask();
-    particles.length = 0;
-    clearFxCanvases();
-    resetPhysicsState();
-    disconnectSse();
-  });
-  window.addEventListener("pageshow", (ev) => {
-    if (ev && ev.persisted && !destroyed && !document.hidden) {
-      streamDelayMs = 500;
-      sseDelayMs = 500;
-      resizeFx();
-      startStream();
-      startDynamicMask();
-      connectSse();
+      framingEvents.disconnect();
+    },
+    online() {
+      if (cameraEnabled) {
+        streamDelayMs = 500;
+        startStream(true);
+        sseHadError = false;
+      }
+      framingEvents.retryNow();
     }
   });
 
@@ -1049,7 +915,6 @@
       applyStaticShapeStyles();
       if (isDynamicShape(shape)) {
         startDynamicMask();
-        if (!es && sseRetryTimer === null) connectSse();
       } else {
         stopDynamicMask();
         resetPhysicsState();
@@ -1061,7 +926,7 @@
 
   startStream();
   startDynamicMask();
-  connectSse();
+  framingEvents.connect();
 })();
 </script>
 </body>

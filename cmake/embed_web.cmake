@@ -8,7 +8,7 @@
 # cmake -DPAGES_DIR=... -P embed_web.cmake.
 
 set(SMARTCAM_WEB_PAGES all camera emotion mask reactions)
-set(SMARTCAM_WEB_SCRIPTS flat_reactions live_events util)
+set(SMARTCAM_WEB_SCRIPTS flat_reactions live_events motion_input util)
 set(SMARTCAM_WEB_DIR "${CMAKE_CURRENT_LIST_DIR}/../src/server/web")
 set(SMARTCAM_EMBED_WEB_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
 
