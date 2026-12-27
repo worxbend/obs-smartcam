@@ -371,6 +371,14 @@ smartcam_add_test(auto_framer_test
     LIBS obs_smartcam_core obs_smartcam_capture
     LABELS core capture tsan_safe
 )
+smartcam_add_test(image_ops_test
+    LIBS obs_smartcam_core
+    LABELS core tsan_safe
+)
+smartcam_add_test(capture_health_test
+    LIBS obs_smartcam_capture
+    LABELS capture tsan_safe
+)
 smartcam_add_test(virtual_camera_test
     LIBS obs_smartcam_core obs_smartcam_capture
     LABELS capture tsan_safe
