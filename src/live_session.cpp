@@ -12,6 +12,7 @@
 #include "features/gesture_reactions.hpp"
 #include "features/limits.hpp"
 #include "overlay/overlay_renderer.hpp"
+#include "overlay/watermark.hpp"
 #include "server/obs_server.hpp"
 #include "vision/frame_sharpener.hpp"
 #include "vision/analysis_worker.hpp"
@@ -864,6 +865,11 @@ int run_live_session(const ofe::AppConfig& cfg,
     scfg.auto_frame_enabled = effective_framing.enabled;
     scfg.reactions_enabled = models.reactions_active;
     scfg.virtual_camera_enabled = cfg.virtual_cam;
+    ofe::Watermark watermark;
+    if (cfg.watermark) {
+        watermark = ofe::make_watermark(ofe::distribution_name());
+        scfg.watermark_svg = ofe::watermark_svg(watermark);
+    }
 
     ofe::ObsServer server;
     bool server_started = false;
@@ -892,7 +898,7 @@ int run_live_session(const ofe::AppConfig& cfg,
     std::unique_ptr<ofe::VirtualCamera> virtual_cam;
     if (cfg.virtual_cam) {
         const ofe::OverlayConfig overlay_cfg{cfg.virtual_cam_reactions && models.reactions_active,
-                                             cfg.virtual_cam_emotion};
+                                             cfg.virtual_cam_emotion, std::move(watermark)};
         if (overlay_cfg.any()) {
             overlay = std::make_unique<ofe::OverlayRenderer>(overlay_cfg);
         }

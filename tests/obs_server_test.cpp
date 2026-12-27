@@ -378,6 +378,33 @@ void test_http_framing_methods_security_and_snapshot() {
         CHECK(http_request(port, "GET", "/no-such-route").find("404 Not Found") != std::string::npos);
     }
 
+    // /watermark.svg is an empty picture without --watermark, and is protected like the other SVG files
+    {
+        const std::string off = http_request(port, "GET", "/watermark.svg");
+        CHECK(off.starts_with("HTTP/1.1 200 OK"));
+        CHECK(off.ends_with("viewBox=\"0 0 100 100\"></svg>"));
+
+        ObsServer marked;
+        ServerConfig marked_cfg;
+        marked_cfg.watermark_svg = "<svg>mark</svg>";
+        const int marked_port = start_test_server(marked, marked_cfg);
+        const std::string on = http_request(marked_port, "GET", "/watermark.svg?t=1");
+        CHECK(on.starts_with("HTTP/1.1 200 OK") && on.ends_with("\r\n\r\n<svg>mark</svg>"));
+        for (const std::string& resp : {off, on}) {
+            for (const char* header : {"Content-Type: image/svg+xml", "Cache-Control: no-store", "X-Content-Type-Options: nosniff\r\n",
+                                       "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
+                                       "form-action 'none'; frame-ancestors 'self'\r\n",
+                                       "X-Frame-Options: SAMEORIGIN\r\n", "Referrer-Policy: no-referrer\r\n",
+                                       "Cross-Origin-Resource-Policy: same-site\r\n"}) {
+                CHECK(resp.find(header) != std::string::npos);
+            }
+        }
+        CHECK(http_request(marked_port, "HEAD", "/watermark.svg").ends_with("\r\n\r\n"));
+        CHECK(http_request(marked_port, "POST", "/watermark.svg").find("405 Method Not Allowed") != std::string::npos);
+        CHECK(http_request(marked_port, "GET", "/watermark.svg", "Origin: http://evil.example\r\n").find("Access-Control-Allow-Origin") == std::string::npos);
+        marked.stop();
+    }
+
     // Cross-Origin-Resource-Policy: same-site on /snapshot.jpg (GET + HEAD) and /video
     {
         const auto t0 = std::chrono::steady_clock::now();

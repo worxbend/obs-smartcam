@@ -465,6 +465,16 @@ int main() {
         expect_fail({"--frame-min-zoom", "3.0"});
     }
 
+    // --watermark is off by default and needs no other option
+    {
+        std::string err;
+        AppConfig c;
+        CHECK(!c.watermark);
+        CHECK(parse_args({"--watermark"}, c, err));
+        CHECK(c.watermark && !c.virtual_cam);
+        CHECK(!parse_args({"--watermark=yes"}, c, err));
+    }
+
     // 7. Missing values for every value-taking flag
     {
         const char* value_flags[] = {

@@ -882,6 +882,23 @@ ObsServer::RouteOutcome ObsServer::handle_emoji_route(int fd, const HttpRequestC
     return RouteOutcome::Responded;
 }
 
+ObsServer::RouteOutcome ObsServer::handle_watermark_route(int fd, const HttpRequestContext& req) const {
+    if (req.line.target != "/watermark.svg") return RouteOutcome::NotMatched;
+    if (!req.is_get && !req.is_head) {
+        send_method_not_allowed(fd, "GET, HEAD", req.cors_origin, req.is_head);
+        return RouteOutcome::Responded;
+    }
+    // Other sites must not learn the distribution from the size of the picture.
+    static const std::string headers = std::string(kSvgSecurityHeaders) + std::string(kCorpSameSite);
+    send_http_response(fd, {.status = "200 OK",
+                            .content_type = "image/svg+xml; charset=utf-8",
+                            .body = cfg_.watermark_svg.empty() ? emotion_svg("") : std::string_view(cfg_.watermark_svg),
+                            .origin = req.cors_origin,
+                            .extra_headers = headers,
+                            .head_only = req.is_head});
+    return RouteOutcome::Responded;
+}
+
 void ObsServer::handle_client(ScopedFd fd) {
     std::string raw_req;
     const HttpReadStatus read_status = read_http_request(fd.get(), raw_req);
@@ -951,6 +968,7 @@ void ObsServer::handle_client(ScopedFd fd) {
     if (dispatch(handle_snapshot_route(fd.get(), req))) return;
     if (dispatch(handle_api_route(fd.get(), req))) return;
     if (dispatch(handle_emoji_route(fd.get(), req))) return;
+    if (dispatch(handle_watermark_route(fd.get(), req))) return;
 
     send_http_response(fd.get(), {.status = "404 Not Found",
                                   .content_type = "text/plain",

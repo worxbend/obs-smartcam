@@ -49,6 +49,7 @@
   #cam.mirror {
     transform: scaleX(-1);
   }
+  #watermark { position: absolute; display: none; pointer-events: none; }
   #debug-hud {
     position: fixed;
     z-index: 5;
@@ -87,6 +88,7 @@
 <canvas id="fx-back"></canvas>
 <div id="stage">
   <img id="cam" alt="OBS Auto-Framed Camera" />
+  <img id="watermark" src="/watermark.svg" alt="" />
 </div>
 <canvas id="fx-front"></canvas>
 <div id="debug-hud"></div>
@@ -209,6 +211,7 @@
 
   const stage = document.getElementById("stage");
   const cam = document.getElementById("cam");
+  const watermark = document.getElementById("watermark");
   const fxBack = document.getElementById("fx-back");
   const fxFront = document.getElementById("fx-front");
   const backCtx = fxBack.getContext("2d", { alpha: true });
@@ -257,9 +260,61 @@
     } else {
       stage.style.borderRadius = "";
     }
+    placeWatermark();
   }
+
+  // --- watermark placement: /watermark.svg is empty without --watermark ---
+  // Bottom right of the visible picture, or bottom center inside a round shape. It is not part of the
+  // video, so that ?mirror=1 does not turn its text around. Keep the size and margin in step with
+  // draw_watermark() in src/overlay/watermark.cpp.
+  function watermarkBox(sw, sh, picture, aspect, look) {
+    const fit = look.contain && picture > 0;
+    const pw = fit ? Math.min(sw, sh * picture) : sw;
+    const ph = fit ? Math.min(sh, sw / picture) : sh;
+    const right = (sw + pw) / 2, bottom = (sh + ph) / 2;
+    const margin = 0.03 * Math.min(pw, ph);
+    let h = Math.min(0.09 * ph, 0.45 * pw / aspect);
+    if (look.round > 0) {
+      const r = look.round * Math.min(sw, sh) - margin / 2;
+      h = Math.min(h, 0.2 * r, 1.1 * r / aspect);
+      const w = h * aspect;
+      const low = sh * look.centerY + Math.sqrt(r * r - w * w / 4);
+      return { x: (sw - w) / 2, y: Math.min(low, bottom - margin) - h, w, h };
+    }
+    const w = h * aspect;
+    // A square corner fits into a rounded one at 0.3 of its radius.
+    const inset = Math.max(margin, 0.3 * Math.min(look.radius, sw / 2, sh / 2) + margin / 2);
+    const x = look.left
+      ? Math.max((sw - pw) / 2 + margin, inset)
+      : Math.min(right - margin, sw - inset) - w;
+    return { x, y: Math.min(bottom - margin, sh - inset) - h, w, h };
+  }
+  // --- end watermark placement ---
+
+  function placeWatermark() {
+    if (!watermark.naturalWidth || !watermark.naturalHeight || !cam.naturalWidth) return;
+    let round = 0;
+    if (shape === "circle") round = 0.5;
+    else if (isDynamicShape(shape)) round = baseRadiusFor(shape) * (shape === "fluid" ? 0.82 : 0.9); // the outline moves in and out
+    const box = watermarkBox(stage.clientWidth, stage.clientHeight, cam.naturalWidth / cam.naturalHeight,
+      watermark.naturalWidth / watermark.naturalHeight, {
+        contain: containMode,
+        round,
+        centerY: shape === "flame" ? 0.54 : 0.5,
+        radius: parseNum(stage.style.borderRadius.replace("px", ""), 0),
+        left: debugMode // the minimap is on the right
+      });
+    watermark.style.display = "block";
+    watermark.style.left = box.x + "px";
+    watermark.style.top = box.y + "px";
+    watermark.style.width = box.w + "px";
+    watermark.style.height = box.h + "px";
+  }
+  watermark.addEventListener("load", placeWatermark);
+  cam.addEventListener("load", placeWatermark);
+
   applyStaticShapeStyles();
-  window.addEventListener("resize", resizeFx);
+  window.addEventListener("resize", () => { resizeFx(); placeWatermark(); });
 
   if (debugMode) {
     debugHud.classList.add("show");
@@ -894,6 +949,7 @@
       sawCameraStatus = false;
       if (sseHadError) {
         sseHadError = false;
+        watermark.src = "/watermark.svg?t=" + Date.now(); // the server may have been restarted without it
         if (cameraEnabled) {
           streamDelayMs = 500;
           startStream(true);

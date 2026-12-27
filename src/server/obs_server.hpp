@@ -27,6 +27,7 @@ struct ServerConfig {
     std::string host = "127.0.0.1";
     int port = 8787;
     std::string out_svg_path;
+    std::string watermark_svg; // for /watermark.svg; empty = no watermark
     bool emotion_enabled = true;
     bool camera_enabled = true;
     bool auto_frame_enabled = true;
@@ -131,6 +132,7 @@ private:
     RouteOutcome handle_control_api_route(int fd, const HttpRequestContext& req);
     RouteOutcome handle_sse_route(int fd, const HttpRequestContext& req, SseChannel& channel);
     RouteOutcome handle_emoji_route(int fd, const HttpRequestContext& req) const;
+    RouteOutcome handle_watermark_route(int fd, const HttpRequestContext& req) const;
     std::string status_json() const;
 
     ServerConfig cfg_{};

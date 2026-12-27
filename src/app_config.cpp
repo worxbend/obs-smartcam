@@ -327,6 +327,8 @@ bool parse_module_flag(const std::string& flag, AppConfig& cfg) {
         cfg.virtual_cam_emotion = true;
     } else if (flag == "--no-virtual-cam") {
         cfg.virtual_cam = false;
+    } else if (flag == "--watermark") {
+        cfg.watermark = true;
     } else if (flag == "--enhance") {
         cfg.enhance = true;
     } else if (flag == "--no-enhance") {
@@ -582,6 +584,8 @@ void print_cli_help(const char* argv0) {
               << "      --remove-background / --no-remove-background\n"
               << "                                Show only you, on a green background, for OBS's Chroma Key filter (default: off)\n"
               << "      --background <what>       green, blur, #rrggbb or a JPEG file (implies --remove-background)\n"
+              << "      --watermark               Show the Linux logo, \"Linux camera\" and your distribution's name in the corner of\n"
+              << "                                /camera and the virtual camera; /video and /snapshot.jpg stay clean (default: off)\n"
               << "      --frame-size <WxH>        Output stream resolution, e.g. 1280x720 or 720x720 (default: auto)\n"
               << "      --frame-fill <0.12..0.85> Desired face height ratio in frame (default: " << format_fixed(d.framing.face_fill, 2) << ")\n"
               << "      --frame-headroom <0.18..0.65> Vertical face anchor from top (default: " << format_fixed(d.framing.headroom, 2) << ")\n"

@@ -30,6 +30,8 @@ struct AppConfig {
     bool virtual_cam_reactions = false; // draw reactions into the virtual camera video
     bool virtual_cam_emotion = false;   // draw the emotion emoji into the virtual camera video
 
+    bool watermark = false; // logo and distribution name over /camera and the virtual camera
+
     // Framed video is needed by the web feed (/camera, /video), the virtual camera, or both.
     bool video_output_enabled() const { return enable_camera || virtual_cam; }
 
