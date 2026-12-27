@@ -389,7 +389,7 @@ def watch_analysis(args, name, flags, model):
         "gestures": dict(collections.Counter(e["candidate"] for e in hands).most_common()),
         "face_ms": ms("det"), "emotion_ms": ms("emo"), "hands_ms": ms("hand"),
         "load_average": os.getloadavg()[0],
-        "face_x": by_position(faces, lambda e: e["face"]["x"] + e["face"]["w"] / 2),
+        "face_x": by_position(faces, lambda e: e["face"]["x"]),
         "face_h": by_position(faces, lambda e: e["face"]["h"]),
         "confidence": by_position(fresh, lambda e: e["confidence"]),
         "visible": by_position(emotions, lambda e: float(e["visible"])),
