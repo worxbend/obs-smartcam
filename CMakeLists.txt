@@ -177,6 +177,7 @@ add_library(obs_smartcam_core STATIC
     src/features/auto_framer.cpp
     src/features/background.cpp
     src/features/emotion_trigger.cpp
+    src/features/frame_motion.cpp
     src/features/gesture_reactions.cpp
     src/features/image_resize.cpp
     src/features/sharpen.cpp
@@ -210,6 +211,7 @@ add_library(obs_smartcam_capture STATIC
     src/capture/v4l2_camera.cpp
     src/capture/mjpeg_replay.cpp
     src/capture/jpeg_encoder.cpp
+    src/capture/video_worker.cpp
     src/capture/virtual_camera.cpp
 )
 target_include_directories(obs_smartcam_capture PUBLIC src)

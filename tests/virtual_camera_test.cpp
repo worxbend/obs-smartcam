@@ -1,6 +1,7 @@
 #include "capture/video_worker.hpp"
 #include "capture/virtual_camera.hpp"
 #include "overlay/overlay_renderer.hpp"
+#include "server/obs_server.hpp"
 #include "test_http_helpers.hpp"
 #include "wait_for.hpp"
 #include "shared_frame.hpp"
