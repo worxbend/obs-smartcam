@@ -21,8 +21,35 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # The build needs this job, so it must run for every event: skip steps, never the job.
+  checks:
+    name: Check scripts & release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check_release.sh looks for the commit in the history of main
+
+      - name: Check release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/check_release.sh "${TAG}"
+
+      - name: Validate scripts
+        run: |
+          shellcheck scripts/*.sh
+          python3 -m py_compile scripts/bench.py
+
+      - name: Check overlay page JavaScript
+        run: ./scripts/check_web_js.sh
+
   build:
     name: Build & Verify (linux-${{ matrix.arch }})
+    needs: checks
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -65,7 +92,6 @@ jobs:
             ccache \
             dpkg-dev \
             file \
-            shellcheck \
             unzip \
             curl
 
@@ -97,15 +123,6 @@ jobs:
           restore-keys: |
             ccache-v1-${{ matrix.arch }}-
 
-      - name: Validate packaging script syntax
-        run: |
-          bash -n scripts/package.sh
-          shellcheck scripts/*.sh
-          python3 -m py_compile scripts/bench.py
-
-      - name: Check overlay page JavaScript
-        run: ./scripts/check_web_js.sh
-
       - name: Build, test, and package self-contained artifacts
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -118,11 +135,6 @@ jobs:
           if [[ -n "${VERSION_OVERRIDE}" ]]; then
             export SMARTCAM_VERSION="${VERSION_OVERRIDE}"
           elif [[ "${REF_TYPE}" == "tag" ]]; then
-            TAG_REGEX='^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
-            if [[ ! "${REF_NAME}" =~ ${TAG_REGEX} ]]; then
-              echo "ERROR: Invalid release tag '${REF_NAME}' (must match ${TAG_REGEX})" >&2
-              exit 1
-            fi
             export SMARTCAM_VERSION="${REF_NAME}"
           fi
           bash ./scripts/package.sh
@@ -272,11 +284,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          TAG_REGEX='^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
-          if [[ ! "${TAG}" =~ ${TAG_REGEX} ]]; then
-            echo "ERROR: Invalid release tag '${TAG}' (must match ${TAG_REGEX})" >&2
-            exit 1
-          fi
           VERSION="${TAG#v}"
 
           cd release-assets
@@ -331,11 +338,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          TAG_REGEX='^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
-          if [[ ! "${TAG}" =~ ${TAG_REGEX} ]]; then
-            echo "ERROR: Invalid release tag '${TAG}' (must match ${TAG_REGEX})" >&2
-            exit 1
-          fi
           VERSION="${TAG#v}"
           AMD64_BIN_SZ="$(du -h release-assets/obs-smartcam-linux-amd64 | awk '{print $1}')"
           ARM64_BIN_SZ="$(du -h release-assets/obs-smartcam-linux-arm64 | awk '{print $1}')"
