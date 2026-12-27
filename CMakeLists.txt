@@ -367,6 +367,12 @@ smartcam_add_test(v4l2_camera_test
     LABELS capture tsan_safe
 )
 target_link_options(v4l2_camera_test PRIVATE ${SMARTCAM_FAKE_V4L2_LINK_FLAGS})
+smartcam_add_test(live_session_test
+    SOURCES tests/live_session_test.cpp tests/fake_v4l2.cpp
+    LIBS obs_smartcam_app
+    LABELS capture server tsan_safe
+)
+target_link_options(live_session_test PRIVATE ${SMARTCAM_FAKE_V4L2_LINK_FLAGS})
 smartcam_add_test(main_cli_test
     LIBS obs_smartcam_capture
     DEFS SMARTCAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
