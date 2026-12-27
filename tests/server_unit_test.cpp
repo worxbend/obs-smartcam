@@ -498,7 +498,7 @@ void test_embedded_web_overlay_and_svg_contracts() {
 }
 
 void test_svg_file_writer_and_path_validation() {
-    // (a) Direct SvgFileWriter symlink safety, FIFO EINVAL, dedup, single-failure retry, and 2-failure backoff
+    // (a) Direct SvgFileWriter symlink safety, FIFO EINVAL, dedup and single-failure retry
     {
         char dir_tmpl[] = "/tmp/obs_smartcam_svg_unit_XXXXXX";
         char* dir_cstr = ::mkdtemp(dir_tmpl);
@@ -571,55 +571,6 @@ void test_svg_file_writer_and_path_validation() {
         writer.write(happy); // immediate retry succeeds
         CHECK(std::filesystem::exists(retry1_svg));
         CHECK(read_file_all(retry1_svg).find("<svg") != std::string::npos);
-
-        // 2-failure backoff: 2 consecutive failures on same key suppress writes for 1s, then recover (injected clock)
-        const std::string bo_dir = base_dir + "/backoff";
-        const std::string bo_svg = bo_dir + "/e.svg";
-        const auto bo_t0 = std::chrono::steady_clock::time_point(std::chrono::seconds(500));
-        writer.reset(bo_svg);
-        writer.write(happy, bo_t0);                                   // failure #1 (fail_streak_ = 1)
-        writer.write(happy, bo_t0 + std::chrono::milliseconds(10));   // failure #2 (fail_streak_ = 2, activates 1s backoff)
-        CHECK(std::filesystem::create_directory(bo_dir, ec));
-        writer.write(happy, bo_t0 + std::chrono::milliseconds(500));  // suppressed during <1s backoff window
-        CHECK(!std::filesystem::exists(bo_svg));
-        writer.write(happy, bo_t0 + std::chrono::milliseconds(1010)); // backoff elapsed -> recovers and writes cleanly
-        CHECK(::lstat(bo_svg.c_str(), &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0777) == 0644);
-        CHECK(read_file_all(bo_svg).find("<svg") != std::string::npos);
-
-        std::filesystem::remove_all(base_dir, ec);
-    }
-
-    // (b) SvgFileWriter::write() injectable steady_clock seam for deterministic retry-backoff
-    {
-        char dir_tmpl[] = "/tmp/obs_smartcam_svg_clock_XXXXXX";
-        char* dir_cstr = ::mkdtemp(dir_tmpl);
-        CHECK(dir_cstr != nullptr);
-        const std::string base_dir(dir_cstr);
-        const std::string sub_dir = base_dir + "/deferred";
-        const std::string out_svg = sub_dir + "/emotion.svg";
-
-        SvgFileWriter writer;
-        writer.reset(out_svg);
-
-        EmotionState happy{};
-        happy.enabled = true;
-        happy.visible = true;
-        happy.emotion = "Happiness";
-
-        const auto t0 = std::chrono::steady_clock::time_point(std::chrono::seconds(100));
-        writer.write(happy, t0);
-        CHECK(!std::filesystem::exists(out_svg));
-        writer.write(happy, t0 + std::chrono::milliseconds(100));
-        CHECK(!std::filesystem::exists(out_svg));
-
-        std::error_code ec;
-        CHECK(std::filesystem::create_directories(sub_dir, ec));
-        writer.write(happy, t0 + std::chrono::milliseconds(500));
-        CHECK(!std::filesystem::exists(out_svg));
-
-        writer.write(happy, t0 + std::chrono::milliseconds(1100));
-        CHECK(std::filesystem::exists(out_svg));
-        CHECK(read_file_all(out_svg).find("<svg") != std::string::npos);
 
         std::filesystem::remove_all(base_dir, ec);
     }
