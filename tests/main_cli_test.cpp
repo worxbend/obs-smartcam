@@ -352,59 +352,21 @@ void test_find_models_dir_seam(const std::filesystem::path& tmp_dir, const std::
     std::filesystem::remove_all(root, ec);
 }
 
-struct FakeEmotionTrigger {
-    int64_t hold_until_ms = 0;
-    ofe::EmotionState st{};
-    int clear_calls = 0;
-
-    ofe::EmotionState update_no_face(int64_t now_ms) {
-        if (!st.visible || now_ms >= hold_until_ms) {
-            st.visible = false;
-            st.emotion_index = ofe::kNeutralEmotionIndex;
-            st.emotion = "Neutral";
-            st.emoji = "😐";
-            st.confidence = 0.0f;
-            st.valence = 0.0f;
-            st.arousal = 0.0f;
-        }
-        st.enabled = true;
-        st.face_box.valid = false;
-        st.framed_box.valid = false;
-        st.timestamp_ms = now_ms;
-        ++st.seq;
-        return st;
-    }
-
-    void clear_active() {
-        ++clear_calls;
-        hold_until_ms = 0;
-        st.visible = false;
-        st.emotion_index = ofe::kNeutralEmotionIndex;
-        st.emotion = "Neutral";
-        st.emoji = "😐";
-        st.confidence = 0.0f;
-        st.face_box.valid = false;
-        st.framed_box.valid = false;
-    }
-};
-
-struct FakeCalibrator {
-    bool calibrating = false;
-    int start_calls = 0;
-    int reset_calls = 0;
-    int64_t last_start_ms = 0;
-
-    bool is_calibrating() const { return calibrating; }
-    void start(int64_t now_ms) {
-        calibrating = true;
-        ++start_calls;
-        last_start_ms = now_ms;
-    }
-    void reset() {
-        calibrating = false;
-        ++reset_calls;
-    }
-};
+// An emotion session that shows Happiness until 2500 ms.
+ofe::EmotionSession happy_session() {
+    ofe::TriggerConfig cfg;
+    cfg.smooth_alpha = 0.0f;
+    cfg.hold_ms = 1500;
+    ofe::EmotionSession emotion(cfg, 2500, 2.5f);
+    ofe::EmotionPrediction happy;
+    happy.probs[4] = 0.91f;
+    ofe::FramingState framing;
+    framing.face = {true, 0.5f, 0.5f, 0.2f, 0.3f};
+    framing.face_rel = {true, 0.5f, 0.5f, 0.3f, 0.4f};
+    emotion.update(happy, false, &framing, 1000);
+    CHECK(emotion.state().visible && emotion.state().emotion == "Happiness");
+    return emotion;
+}
 
 struct FakeAutoFramer {
     int reset_calls = 0;
@@ -515,19 +477,7 @@ void test_runtime_seams_and_capture_loss() {
         const auto active_motion = motion.update(bright.data(), 64, 36, 133);
         CHECK(active_motion.energy > 0.1f);
 
-        FakeEmotionTrigger emo_trigger;
-        emo_trigger.hold_until_ms = 2500;
-        emo_trigger.st.enabled = true;
-        emo_trigger.st.visible = true;
-        emo_trigger.st.emotion_index = 4;
-        emo_trigger.st.emotion = "Happiness";
-        emo_trigger.st.emoji = "😄";
-        emo_trigger.st.confidence = 0.91f;
-        emo_trigger.st.face_box = {true, 0.5f, 0.5f, 0.2f, 0.3f};
-        emo_trigger.st.framed_box = {true, 0.5f, 0.5f, 0.3f, 0.4f};
-        ofe::EmotionState emo_state = emo_trigger.st;
-
-        FakeCalibrator cal;
+        ofe::EmotionSession emotion = happy_session();
         FakeReactionTrigger react_trigger;
         react_trigger.trigger_manual(ofe::ReactionKind::Fireworks, 1000); // expires at 4500
 
@@ -551,17 +501,14 @@ void test_runtime_seams_and_capture_loss() {
         bool framing_settled = false;
 
         FakeControlPublisher pub;
-        ofe::CaptureLossContext<FakeEmotionTrigger, FakeCalibrator,
-                                FakeReactionTrigger, FakeControlPublisher>
+        ofe::CaptureLossContext<FakeReactionTrigger, FakeControlPublisher>
             ctx{
                 .camera_enabled = true,
                 .auto_frame_enabled = true,
                 .emotion_enabled = true,
                 .reactions_active = true,
                 .frame_motion = motion,
-                .emotion_trigger = emo_trigger,
-                .calibrator = cal,
-                .emotion_state = emo_state,
+                .emotion = emotion,
                 .reaction_trigger = react_trigger,
                 .last_framing_state = last_framing,
                 .framing_seq = framing_seq,
@@ -575,9 +522,9 @@ void test_runtime_seams_and_capture_loss() {
         CHECK(r1.published_emotion);
         CHECK(!r1.published_reaction);
         CHECK(r1.published_framing);
-        CHECK(emo_state.visible);
-        CHECK(!emo_state.face_box.valid);
-        CHECK(!emo_state.framed_box.valid);
+        CHECK(emotion.state().visible);
+        CHECK(!emotion.state().face_box.valid);
+        CHECK(!emotion.state().framed_box.valid);
         CHECK(pub.published_framings.size() == 1);
         const auto& settled_f = pub.published_framings.back();
         CHECK(!settled_f.tracking);
@@ -604,8 +551,8 @@ void test_runtime_seams_and_capture_loss() {
         CHECK(r3.published_emotion);
         CHECK(!r3.published_reaction);
         CHECK(!r3.published_framing);
-        CHECK(!emo_state.visible);
-        CHECK(emo_state.emotion_index == ofe::kNeutralEmotionIndex);
+        CHECK(!emotion.state().visible);
+        CHECK(emotion.state().emotion_index == ofe::kNeutralEmotionIndex);
         CHECK(pub.published_emotions.size() == 2);
 
         // Retry 4 (t=4600, reaction expired): reaction transitions active true -> false
@@ -617,36 +564,34 @@ void test_runtime_seams_and_capture_loss() {
         CHECK(!pub.published_reactions.back().active);
 
         // Calibrating state is preserved across capture loss (visible forced false)
-        cal.calibrating = true;
-        emo_state.calibrating = true;
-        emo_state.face_box.valid = true;
+        emotion.start_calibration(4700);
+        ofe::FramingState seen;
+        seen.face.valid = true;
+        emotion.update(std::nullopt, false, &seen, 4800);
+        CHECK(emotion.state().face_box.valid);
         const auto r5 = ofe::settle_capture_loss_state(ctx, 5000);
         CHECK(r5.published_emotion);
-        CHECK(emo_state.calibrating);
-        CHECK(!emo_state.visible);
+        CHECK(emotion.state().calibrating);
+        CHECK(!emotion.state().visible);
     }
 
     // A gesture seen just before the camera was lost must be held again afterwards: the outage is not hold time
     {
         const std::vector<ofe::HandLandmarks> thumbs_up{ofe::make_thumbs_up(320.0f, 240.0f)};
         ofe::FrameMotionMeter motion;
-        FakeEmotionTrigger emo_trigger;
-        FakeCalibrator cal;
-        ofe::EmotionState emo_state{};
+        ofe::EmotionSession emotion{ofe::TriggerConfig{}, 2500, 2.5f};
         ofe::ReactionTrigger reactions;
         ofe::FramingState last_framing{};
         uint64_t framing_seq = 0;
         bool framing_settled = false;
         FakeControlPublisher pub;
-        ofe::CaptureLossContext<FakeEmotionTrigger, FakeCalibrator, ofe::ReactionTrigger, FakeControlPublisher>
+        ofe::CaptureLossContext<ofe::ReactionTrigger, FakeControlPublisher>
             ctx{
                 .emotion_enabled = false,
                 .reactions_active = true,
                 .reopening = true,
                 .frame_motion = motion,
-                .emotion_trigger = emo_trigger,
-                .calibrator = cal,
-                .emotion_state = emo_state,
+                .emotion = emotion,
                 .reaction_trigger = reactions,
                 .last_framing_state = last_framing,
                 .framing_seq = framing_seq,
@@ -666,13 +611,11 @@ void test_runtime_seams_and_capture_loss() {
 
         // Late frames are not an outage: a slow camera can still hold a gesture
         ofe::ReactionTrigger slow;
-        ofe::CaptureLossContext<FakeEmotionTrigger, FakeCalibrator, ofe::ReactionTrigger, FakeControlPublisher>
+        ofe::CaptureLossContext<ofe::ReactionTrigger, FakeControlPublisher>
             slow_ctx{
                 .reactions_active = true,
                 .frame_motion = motion,
-                .emotion_trigger = emo_trigger,
-                .calibrator = cal,
-                .emotion_state = emo_state,
+                .emotion = emotion,
                 .reaction_trigger = slow,
                 .last_framing_state = last_framing,
                 .framing_seq = framing_seq,
@@ -686,9 +629,7 @@ void test_runtime_seams_and_capture_loss() {
 
     // Control request polling helper
     {
-        FakeEmotionTrigger emo_trigger;
-        FakeCalibrator cal;
-        ofe::EmotionState emo_state{};
+        ofe::EmotionSession emotion{ofe::TriggerConfig{}, 2500, 2.5f};
         FakeAutoFramer framer;
         ofe::FrameMotionMeter motion;
         FakeReactionTrigger react_trigger;
@@ -697,15 +638,12 @@ void test_runtime_seams_and_capture_loss() {
         server.req_framing_reset = true;
         server.req_manual_reaction = ofe::ReactionKind::Fireworks;
 
-        ofe::ControlPollContext<FakeEmotionTrigger, FakeCalibrator, FakeAutoFramer,
-                                FakeReactionTrigger, FakeControlPublisher>
+        ofe::ControlPollContext<FakeAutoFramer, FakeReactionTrigger, FakeControlPublisher>
             ctx{
                 .emotion_enabled = true,
                 .camera_enabled = true,
                 .reactions_active = true,
-                .emotion_trigger = emo_trigger,
-                .calibrator = cal,
-                .emotion_state = emo_state,
+                .emotion = emotion,
                 .auto_framer = framer,
                 .frame_motion = motion,
                 .reaction_trigger = react_trigger,
@@ -716,8 +654,8 @@ void test_runtime_seams_and_capture_loss() {
         CHECK(!res.calibration_reset);
         CHECK(res.framing_reset);
         CHECK(res.manual_reaction == ofe::ReactionKind::Fireworks);
-        CHECK(cal.calibrating);
-        CHECK(emo_state.calibrating);
+        CHECK(emotion.calibrator().is_calibrating());
+        CHECK(emotion.state().calibrating);
         CHECK(framer.reset_calls == 1);
         CHECK(server.published_emotions.size() == 1);
         CHECK(server.published_reactions.size() == 1);
@@ -726,8 +664,8 @@ void test_runtime_seams_and_capture_loss() {
         server.req_calibrate_reset = true;
         const auto res2 = ofe::apply_control_requests(ctx, 2500);
         CHECK(res2.calibration_reset);
-        CHECK(!cal.calibrating);
-        CHECK(!emo_state.calibrating);
+        CHECK(!emotion.calibrator().is_calibrating());
+        CHECK(!emotion.state().calibrating);
         CHECK(server.published_emotions.size() == 2);
     }
 }

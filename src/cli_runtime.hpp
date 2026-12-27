@@ -1,7 +1,7 @@
 #pragma once
 
 #include "features/auto_framer.hpp"
-#include "features/emotion_trigger.hpp"
+#include "features/emotion_session.hpp"
 #include "features/frame_motion.hpp"
 #include "features/gesture_reactions.hpp"
 #include "features/vision_types.hpp"
@@ -10,21 +10,6 @@
 #include <cstdint>
 
 namespace ofe {
-
-inline bool emotion_state_changed(const EmotionState& prev, const EmotionState& next) {
-    return prev.enabled != next.enabled ||
-           prev.visible != next.visible ||
-           prev.calibrating != next.calibrating ||
-           prev.emotion_index != next.emotion_index ||
-           prev.emotion != next.emotion ||
-           prev.emoji != next.emoji ||
-           prev.confidence != next.confidence ||
-           prev.has_va != next.has_va ||
-           prev.valence != next.valence ||
-           prev.arousal != next.arousal ||
-           prev.face_box.valid != next.face_box.valid ||
-           prev.framed_box.valid != next.framed_box.valid;
-}
 
 struct SettledFramingParams {
     bool camera_enabled = true;
@@ -67,8 +52,7 @@ struct CaptureLossSettleResult {
     bool published_framing = false;
 };
 
-template <typename EmotionTriggerT, typename CalibratorT,
-          typename ReactionTriggerT, typename PublisherT>
+template <typename ReactionTriggerT, typename PublisherT>
 struct CaptureLossContext {
     bool camera_enabled = true;
     bool auto_frame_enabled = true;
@@ -76,9 +60,7 @@ struct CaptureLossContext {
     bool reactions_active = false;
     bool reopening = false; // the camera is gone; false while frames are only late, e.g. at 1 FPS
     FrameMotionMeter& frame_motion;
-    EmotionTriggerT& emotion_trigger;
-    CalibratorT& calibrator;
-    EmotionState& emotion_state;
+    EmotionSession& emotion;
     ReactionTriggerT& reaction_trigger;
     FramingState& last_framing_state;
     uint64_t& framing_seq;
@@ -86,25 +68,16 @@ struct CaptureLossContext {
     PublisherT& publisher;
 };
 
-template <typename EmotionTriggerT, typename CalibratorT,
-          typename ReactionTriggerT, typename PublisherT>
+template <typename ReactionTriggerT, typename PublisherT>
 inline CaptureLossSettleResult settle_capture_loss_state(
-    CaptureLossContext<EmotionTriggerT, CalibratorT, ReactionTriggerT, PublisherT>& ctx,
+    CaptureLossContext<ReactionTriggerT, PublisherT>& ctx,
     int64_t now_ms) {
     CaptureLossSettleResult res{};
     ctx.frame_motion.reset();
 
-    if (ctx.emotion_enabled) {
-        const EmotionState prev = ctx.emotion_state;
-        ctx.emotion_state = ctx.emotion_trigger.update_no_face(now_ms);
-        ctx.emotion_state.calibrating = ctx.calibrator.is_calibrating();
-        if (ctx.emotion_state.calibrating) {
-            ctx.emotion_state.visible = false;
-        }
-        if (emotion_state_changed(prev, ctx.emotion_state)) {
-            ctx.publisher.publish_emotion(ctx.emotion_state);
-            res.published_emotion = true;
-        }
+    if (ctx.emotion_enabled && ctx.emotion.settle_capture_loss(now_ms)) {
+        ctx.publisher.publish_emotion(ctx.emotion.state());
+        res.published_emotion = true;
     }
 
     if (ctx.reactions_active) {
@@ -143,43 +116,31 @@ struct ControlPollResult {
     ReactionKind manual_reaction = ReactionKind::None;
 };
 
-template <typename EmotionTriggerT, typename CalibratorT,
-          typename AutoFramerT, typename ReactionTriggerT,
-          typename ControlServerT>
+template <typename AutoFramerT, typename ReactionTriggerT, typename ControlServerT>
 struct ControlPollContext {
     bool emotion_enabled = false;
     bool camera_enabled = false;
     bool reactions_active = false;
-    EmotionTriggerT& emotion_trigger;
-    CalibratorT& calibrator;
-    EmotionState& emotion_state;
+    EmotionSession& emotion;
     AutoFramerT& auto_framer;
     FrameMotionMeter& frame_motion;
     ReactionTriggerT& reaction_trigger;
     ControlServerT& server;
 };
 
-template <typename EmotionTriggerT, typename CalibratorT,
-          typename AutoFramerT, typename ReactionTriggerT,
-          typename ControlServerT>
+template <typename AutoFramerT, typename ReactionTriggerT, typename ControlServerT>
 inline ControlPollResult apply_control_requests(
-    ControlPollContext<EmotionTriggerT, CalibratorT, AutoFramerT, ReactionTriggerT, ControlServerT>& ctx,
+    ControlPollContext<AutoFramerT, ReactionTriggerT, ControlServerT>& ctx,
     int64_t poll_ms) {
     ControlPollResult res{};
     if (ctx.emotion_enabled && ctx.server.take_calibrate_request()) {
-        ctx.emotion_trigger.clear_active();
-        ctx.calibrator.start(poll_ms);
-        ctx.emotion_state = ctx.emotion_trigger.update_no_face(poll_ms);
-        ctx.emotion_state.calibrating = true;
-        ctx.server.publish_emotion(ctx.emotion_state);
+        ctx.emotion.start_calibration(poll_ms);
+        ctx.server.publish_emotion(ctx.emotion.state());
         res.calibration_started = true;
     }
     if (ctx.emotion_enabled && ctx.server.take_calibrate_reset_request()) {
-        ctx.calibrator.reset();
-        ctx.emotion_trigger.clear_active();
-        ctx.emotion_state = ctx.emotion_trigger.update_no_face(poll_ms);
-        ctx.emotion_state.calibrating = false;
-        ctx.server.publish_emotion(ctx.emotion_state);
+        ctx.emotion.reset_calibration(poll_ms);
+        ctx.server.publish_emotion(ctx.emotion.state());
         res.calibration_reset = true;
     }
     if (ctx.camera_enabled && ctx.server.take_framing_reset_request()) {

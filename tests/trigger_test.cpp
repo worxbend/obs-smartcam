@@ -1,3 +1,4 @@
+#include "features/emotion_session.hpp"
 #include "features/emotion_trigger.hpp"
 #include "test_macros.hpp"
 
@@ -5,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace {
@@ -1552,6 +1554,107 @@ void test_monotonic_timestamp_watermark_and_hidden_rejection() {
     }
 }
 
+// An EmotionSession that shows Happiness since `now_ms`, held for 1500 ms.
+EmotionSession happy_session(const FramingState& framing, int64_t now_ms) {
+    TriggerConfig cfg;
+    cfg.smooth_alpha = 0.0f;
+    cfg.hold_ms = 1500;
+    EmotionSession session(cfg, 500, 2.5f);
+    CHECK(!session.update(make_happy_pred(), false, &framing, now_ms));
+    CHECK(session.state().visible && session.state().emotion == "Happiness" && !session.state().calibrating);
+    return session;
+}
+
+FramingState make_framing(float face_x) {
+    FramingState framing;
+    framing.face = {true, face_x, 0.5f, 0.2f, 0.3f};
+    framing.face_rel = {true, face_x + 0.1f, 0.5f, 0.3f, 0.4f};
+    return framing;
+}
+
+void test_session_capture_loss() {
+    const FramingState framing = make_framing(0.5f);
+    EmotionSession session = happy_session(framing, 1000);
+
+    // Still held: the emotion stays, but nobody is in view any more
+    CHECK(session.settle_capture_loss(1500));
+    CHECK(session.state().visible && !session.state().face_box.valid && !session.state().framed_box.valid);
+    CHECK(!session.settle_capture_loss(2000)); // nothing new to tell
+    // The hold ends during the outage
+    CHECK(session.settle_capture_loss(2600));
+    CHECK(!session.state().visible && session.state().emotion_index == kNeutralEmotionIndex);
+    CHECK(!session.settle_capture_loss(4600));
+
+    // A calibration goes on afterwards, and no emotion shows until then
+    session.start_calibration(4700);
+    CHECK(!session.update(std::nullopt, false, &framing, 4800));
+    CHECK(session.state().face_box.valid);
+    CHECK(session.settle_capture_loss(5000));
+    CHECK(session.state().calibrating && !session.state().visible && !session.state().face_box.valid);
+    CHECK(session.calibrator().is_calibrating());
+}
+
+void test_session_calibration() {
+    const FramingState framing = make_framing(0.5f);
+    EmotionSession session = happy_session(framing, 1000);
+
+    session.start_calibration(1100);
+    CHECK(session.state().calibrating && !session.state().visible); // at once, although the hold lasts until 2500
+    EmotionPrediction resting = make_resting_angry_pred();
+    resting.probs[0] = 0.75f; // over the threshold until the calibration knows this face
+    for (int64_t now = 1200; now < 1700; now += 100) {
+        CHECK(!session.update(resting, false, &framing, now));
+        CHECK(session.state().calibrating && !session.state().visible && session.state().face_box.valid);
+    }
+    CHECK(!session.update(std::nullopt, false, nullptr, 1650)); // the face is away for a moment
+    CHECK(session.state().calibrating);
+    CHECK(session.update(resting, false, &framing, 1700));
+    CHECK(!session.state().calibrating && !session.state().visible);
+    CHECK(!session.update(resting, false, &framing, 1800));
+    CHECK(session.calibrator().is_calibrated() && !session.state().visible);
+
+    session.reset_calibration(1900);
+    CHECK(!session.calibrator().is_calibrated() && !session.state().calibrating);
+    CHECK(!session.update(resting, false, &framing, 2000));
+    CHECK(session.state().visible && session.state().emotion == "Anger");
+    session.reset_calibration(2100);
+    CHECK(!session.state().visible);
+
+    session.start_calibration(2200);
+    session.reset_calibration(2300); // cancels it
+    CHECK(!session.state().calibrating && !session.calibrator().is_calibrating());
+}
+
+void test_session_failed_inference_and_face_position() {
+    EmotionSession session = happy_session(make_framing(0.5f), 1000);
+
+    // Between predictions the emotion stays, however long it takes, and the boxes follow the face
+    const FramingState moved = make_framing(0.7f);
+    CHECK(!session.update(std::nullopt, false, &moved, 2600));
+    CHECK(session.state().visible);
+    CHECK(session.state().face_box.x == moved.face.x && session.state().framed_box.x == moved.face_rel.x);
+
+    // A model that fails lets it fade, although the face is still there
+    CHECK(!session.update(make_happy_pred(), false, &moved, 3000));
+    CHECK(!session.update(std::nullopt, true, &moved, 4400));
+    CHECK(session.state().visible && session.state().face_box.valid);
+    CHECK(!session.update(std::nullopt, true, &moved, 4500));
+    CHECK(!session.state().visible && session.state().face_box.valid);
+}
+
+void test_session_stop() {
+    const FramingState framing = make_framing(0.5f);
+    EmotionSession session = happy_session(framing, 1000);
+    const uint64_t seq = session.state().seq;
+    CHECK(session.stop(1100)); // although the hold lasts until 2500
+    CHECK(!session.state().visible && session.state().emotion_index == kNeutralEmotionIndex && session.state().seq > seq);
+    CHECK(!session.stop(1200));
+
+    session.start_calibration(1300);
+    CHECK(session.stop(1400));
+    CHECK(!session.state().calibrating && !session.state().visible);
+}
+
 } // namespace
 
 int main() {
@@ -1573,6 +1676,10 @@ int main() {
     test_calibrator_pre_start_timestamp_rejection();
     test_active_emotion_hysteresis_stickiness();
     test_monotonic_timestamp_watermark_and_hidden_rejection();
+    test_session_capture_loss();
+    test_session_calibration();
+    test_session_failed_inference_and_face_position();
+    test_session_stop();
 
     std::cout << "All trigger & calibration tests passed!\n";
     return 0;

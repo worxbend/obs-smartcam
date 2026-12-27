@@ -7,6 +7,7 @@
 #include "capture/virtual_camera.hpp"
 #include "cli_runtime.hpp"
 #include "features/auto_framer.hpp"
+#include "features/emotion_session.hpp"
 #include "features/emotion_trigger.hpp"
 #include "features/frame_motion.hpp"
 #include "features/gesture_reactions.hpp"
@@ -131,8 +132,7 @@ public:
           out_h_(deps.out_h),
           is_scrfd_(deps.models.detector && is_scrfd_detector(*deps.models.detector)),
           auto_framer_(deps.effective_framing),
-          emotion_trigger_(deps.cfg.trigger),
-          calibrator_(deps.cfg.calibrate_ms, deps.cfg.neutral_bias),
+          emotion_(deps.cfg.trigger, deps.cfg.calibrate_ms, deps.cfg.neutral_bias),
           reaction_trigger_(reaction_config(deps.cfg)) {
         effective_framing_ = auto_framer_.config();
         last_framing_state_.camera_enabled = cfg_.enable_camera;
@@ -158,9 +158,9 @@ public:
             out_h_,
             models_.reactions_active,
             auto_framer_.config(),
-            emotion_trigger_.config(),
+            emotion_.config(),
             reaction_trigger_.config(),
-            calibrator_.duration_ms(),
+            emotion_.calibrator().duration_ms(),
             virtual_cam_,
         };
     }
@@ -233,14 +233,9 @@ private:
     }
 
     void reset_emotion_on_shutdown() {
-        if (!cfg_.enable_emotion || (!emotion_state_.visible && !emotion_state_.calibrating)) {
-            return;
+        if (emotion_.stop(steady_now_ms())) {
+            server_.publish_emotion(emotion_.state());
         }
-        calibrator_.reset();
-        emotion_trigger_.clear_active();
-        emotion_state_ = emotion_trigger_.update_no_face(steady_now_ms());
-        emotion_state_.calibrating = false;
-        server_.publish_emotion(emotion_state_);
     }
 
     uint64_t next_framing_seq(uint64_t candidate) {
@@ -252,23 +247,17 @@ private:
         if (!cfg_.enable_emotion || !cfg_.calibrate) {
             return;
         }
-        const int64_t cal_ms = steady_now_ms();
-        calibrator_.start(cal_ms);
-        emotion_state_ = emotion_trigger_.update_no_face(cal_ms);
-        emotion_state_.calibrating = true;
-        server_.publish_emotion(emotion_state_);
+        emotion_.start_calibration(steady_now_ms());
+        server_.publish_emotion(emotion_.state());
     }
 
     void poll_control_requests(int64_t poll_ms) {
-        ControlPollContext<EmotionTrigger, NeutralCalibrator,
-                                AutoFramer, ReactionTrigger, ObsServer>
+        ControlPollContext<AutoFramer, ReactionTrigger, ObsServer>
             ctx{
                 .emotion_enabled = cfg_.enable_emotion,
                 .camera_enabled = cfg_.video_output_enabled(),
                 .reactions_active = models_.reactions_active,
-                .emotion_trigger = emotion_trigger_,
-                .calibrator = calibrator_,
-                .emotion_state = emotion_state_,
+                .emotion = emotion_,
                 .auto_framer = auto_framer_,
                 .frame_motion = frame_motion_,
                 .reaction_trigger = reaction_trigger_,
@@ -279,7 +268,7 @@ private:
             return;
         }
         if (applied.calibration_started) {
-            std::cout << "\nRecalibrating neutral baseline (" << calibrator_.duration_ms()
+            std::cout << "\nRecalibrating neutral baseline (" << emotion_.calibrator().duration_ms()
                       << "ms) — look relaxed at your screen...\n";
         }
         if (applied.calibration_reset) {
@@ -295,8 +284,7 @@ private:
         if (analysis_ && reopening) {
             analysis_->discard();
         }
-        CaptureLossContext<EmotionTrigger, NeutralCalibrator,
-                                ReactionTrigger, ObsServer>
+        CaptureLossContext<ReactionTrigger, ObsServer>
             ctx{
                 .camera_enabled = cfg_.enable_camera,
                 .auto_frame_enabled = effective_framing_.enabled,
@@ -304,9 +292,7 @@ private:
                 .reactions_active = models_.reactions_active,
                 .reopening = reopening,
                 .frame_motion = frame_motion_,
-                .emotion_trigger = emotion_trigger_,
-                .calibrator = calibrator_,
-                .emotion_state = emotion_state_,
+                .emotion = emotion_,
                 .reaction_trigger = reaction_trigger_,
                 .last_framing_state = last_framing_state_,
                 .framing_seq = framing_seq_,
@@ -460,7 +446,7 @@ private:
             const FramingState& crop = framing.state;
             reaction_trigger_.set_crop({true, crop.x + crop.w / 2, crop.y + crop.h / 2, crop.w, crop.h});
             if (overlay_) {
-                overlay_->update(emotion_state_, reaction_trigger_.state(), framing.state, now_ms);
+                overlay_->update(emotion_.state(), reaction_trigger_.state(), framing.state, now_ms);
             }
             const bool wants_frame = server_.wants_video_frame() ||
                                      (virtual_cam_ && virtual_cam_->wants_frame(now_ms));
@@ -553,34 +539,12 @@ private:
     }
 
     void apply_emotion(const LiveFrameContext& fctx, const AnalysisResult& result) {
-        const std::optional<EmotionPrediction>& prediction = result.emotion;
-        const bool failed = !prediction && result.emotion_ms > 0.0;
-        // While the model fails, the last emotion fades like without a face instead of staying forever.
-        if (!has_tracked_face(fctx) || failed) {
-            emotion_state_ = emotion_trigger_.update_no_face(fctx.now_ms);
-            emotion_state_.calibrating = calibrator_.is_calibrating();
-        } else if (prediction && calibrator_.is_calibrating()) {
-            const bool finished = calibrator_.feed_sample(*prediction, fctx.now_ms);
-            emotion_state_ = emotion_trigger_.update_no_face(fctx.now_ms);
-            emotion_state_.calibrating = !finished;
-            if (finished && !cfg_.quiet) {
-                print_calibration_result(calibrator_);
-            }
-        } else if (prediction) {
-            const EmotionPrediction pred =
-                calibrator_.is_calibrated() ? calibrator_.apply(*prediction) : *prediction;
-            emotion_state_ = emotion_trigger_.update(pred, fctx.framing.state.face, fctx.now_ms);
-            emotion_state_.calibrating = false;
+        const bool failed = !result.emotion && result.emotion_ms > 0.0;
+        const FramingState* const tracked = has_tracked_face(fctx) ? &fctx.framing.state : nullptr;
+        if (emotion_.update(result.emotion, failed, tracked, fctx.now_ms) && !cfg_.quiet) {
+            print_calibration_result(emotion_.calibrator());
         }
-        if (has_tracked_face(fctx)) {
-            // The face moves between predictions, so overlays need its position on every frame.
-            emotion_state_.face_box = fctx.framing.state.face;
-            emotion_state_.framed_box = fctx.framing.state.face_rel;
-        }
-        if (emotion_state_.calibrating) {
-            emotion_state_.visible = false;
-        }
-        server_.publish_emotion(emotion_state_);
+        server_.publish_emotion(emotion_.state());
     }
 
     void update_telemetry_and_print(double det_ms, float zoom, int64_t now_ms) {
@@ -592,9 +556,9 @@ private:
                 models_.reactions_active,
                 server_.video_client_count(),
                 zoom,
-                calibrator_.sample_count(),
+                emotion_.calibrator().sample_count(),
                 virtual_cam_,
-                &emotion_state_,
+                &emotion_.state(),
                 &reaction_trigger_.state(),
             });
         }
@@ -614,10 +578,8 @@ private:
     bool is_scrfd_ = false;
     AutoFramer auto_framer_;
     FrameMotionMeter frame_motion_{};
-    EmotionTrigger emotion_trigger_;
-    NeutralCalibrator calibrator_;
+    EmotionSession emotion_;
     ReactionTrigger reaction_trigger_;
-    EmotionState emotion_state_{};
     FramingState last_framing_state_{};
     uint64_t framing_seq_ = 0;
     bool framing_settled_ = false;
