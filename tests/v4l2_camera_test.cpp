@@ -1,4 +1,5 @@
 // V4L2Camera against a fake driver: opening, choosing a format, reading the newest frame, losing the camera.
+#include "capture/device_list.hpp"
 #include "capture/jpeg_encoder.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "fake_v4l2.hpp"

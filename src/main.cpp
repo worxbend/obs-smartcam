@@ -1,6 +1,7 @@
 #include "app_config.hpp"
 #include "app_runtime.hpp"
-#include "capture/v4l2_camera.hpp"
+#include "capture/device_list.hpp"
+#include "capture/frame_decode.hpp"
 #include "device_select.hpp"
 #include "live_session.hpp"
 #include "model_loading.hpp"

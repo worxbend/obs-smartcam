@@ -1,6 +1,6 @@
 #include "model_loading.hpp"
 
-#include "capture/v4l2_camera.hpp"
+#include "capture/frame_decode.hpp"
 #include "models_dir.hpp"
 #include "vision/embedded_models.hpp"
 

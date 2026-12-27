@@ -1,3 +1,4 @@
+#include "capture/frame_decode.hpp"
 #include "capture/jpeg_encoder.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "capture/video_worker.hpp"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "capture/v4l2_camera.hpp"
+#include "capture/frame_decode.hpp"
 #include "test_http_helpers.hpp"
 #include "wait_for.hpp"
 

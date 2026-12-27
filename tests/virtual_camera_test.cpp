@@ -1,4 +1,4 @@
-#include "capture/v4l2_camera.hpp"
+#include "capture/frame_decode.hpp"
 #include "capture/video_worker.hpp"
 #include "capture/virtual_camera.hpp"
 #include "overlay/overlay_renderer.hpp"

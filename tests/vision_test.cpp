@@ -1,6 +1,6 @@
 #include "model_faults.hpp"
 #include "test_macros.hpp"
-#include "capture/v4l2_camera.hpp"
+#include "capture/frame_decode.hpp"
 #include "features/background.hpp"
 #include "features/emotion_trigger.hpp"
 #include "features/sharpen.hpp"

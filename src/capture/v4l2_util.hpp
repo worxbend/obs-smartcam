@@ -35,4 +35,21 @@ inline uint32_t v4l2_node_caps(const v4l2_capability& cap) {
     return (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
 }
 
+inline bool has_v4l2_streaming_capture_caps(const v4l2_capability& cap) {
+    const uint32_t caps = v4l2_node_caps(cap);
+    return (caps & V4L2_CAP_VIDEO_CAPTURE) != 0 &&
+           (caps & V4L2_CAP_STREAMING) != 0;
+}
+
+inline std::string fourcc_to_string(uint32_t fmt) {
+    char s[5] = {
+        static_cast<char>(fmt & 0xFF),
+        static_cast<char>((fmt >> 8) & 0xFF),
+        static_cast<char>((fmt >> 16) & 0xFF),
+        static_cast<char>((fmt >> 24) & 0xFF),
+        '\0',
+    };
+    return std::string(s);
+}
+
 } // namespace ofe

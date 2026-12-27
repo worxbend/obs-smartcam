@@ -210,6 +210,8 @@ target_link_libraries(obs_smartcam_core PUBLIC Threads::Threads)
 target_compile_options(obs_smartcam_core PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
 
 add_library(obs_smartcam_capture STATIC
+    src/capture/device_list.cpp
+    src/capture/frame_decode.cpp
     src/capture/v4l2_camera.cpp
     src/capture/mjpeg_replay.cpp
     src/capture/jpeg_encoder.cpp

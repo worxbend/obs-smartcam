@@ -1,6 +1,6 @@
 #pragma once
 
-#include "capture/v4l2_camera.hpp"
+#include "capture/device_list.hpp"
 
 #include <functional>
 #include <iostream>
