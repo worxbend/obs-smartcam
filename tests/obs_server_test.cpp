@@ -452,13 +452,13 @@ void test_watermark_route() {
     const int marked_port = start_test_server(marked, marked_cfg);
     const std::string on = http_request(marked_port, "GET", "/watermark.svg?t=1");
     CHECK(on.starts_with("HTTP/1.1 200 OK") && on.ends_with("\r\n\r\n<svg>mark</svg>"));
-    for (const std::string& resp : {off, on}) {
+    for (const std::string* resp : {&off, &on}) {
         for (const char* header : {"Content-Type: image/svg+xml", "Cache-Control: no-store", "X-Content-Type-Options: nosniff\r\n",
                                    "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
                                    "form-action 'none'; frame-ancestors 'self'\r\n",
                                    "X-Frame-Options: SAMEORIGIN\r\n", "Referrer-Policy: no-referrer\r\n",
                                    "Cross-Origin-Resource-Policy: same-site\r\n"}) {
-            CHECK(resp.find(header) != std::string::npos);
+            CHECK(resp->find(header) != std::string::npos);
         }
     }
     CHECK(http_request(marked_port, "HEAD", "/watermark.svg").ends_with("\r\n\r\n"));
@@ -989,8 +989,8 @@ void test_out_svg_is_a_directory() {
 
     struct stat st{};
     CHECK(::lstat(existing_dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
-    for (const std::string& check_dir : {base_dir, existing_dir}) {
-        DIR* dp = ::opendir(check_dir.c_str());
+    for (const char* check_dir : {base_dir.c_str(), existing_dir.c_str()}) {
+        DIR* dp = ::opendir(check_dir);
         CHECK(dp != nullptr);
         while (dirent* ent = ::readdir(dp)) {
             const std::string name(ent->d_name);
