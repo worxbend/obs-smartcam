@@ -1,6 +1,7 @@
 #include "capture/video_worker.hpp"
 
 #include "capture/virtual_camera.hpp"
+#include "features/image_resize.hpp"
 #include "server/obs_server.hpp"
 
 #include <algorithm>

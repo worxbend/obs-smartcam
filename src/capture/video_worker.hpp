@@ -1,8 +1,8 @@
 #pragma once
 
 #include "capture/jpeg_encoder.hpp"
-#include "capture/v4l2_camera.hpp"
-#include "features/image_resize.hpp"
+#include "features/frame.hpp"
+#include "features/geometry.hpp"
 #include "features/limits.hpp"
 
 #include <atomic>
