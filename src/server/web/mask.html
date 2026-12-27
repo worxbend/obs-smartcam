@@ -53,6 +53,10 @@
 <div id="hud"></div>
 <script>
 (() => {
+  // @include util.js
+  // @include live_events.js
+  // @include motion_input.js
+
   const params = new URLSearchParams(window.location.search);
   const STYLES = ["fluid", "flame", "fireball"];
   const PALETTE_KEYS = ["fire", "blue", "plasma", "emerald", "void"];
@@ -69,18 +73,6 @@
   const defaultPalette = style === "fluid" ? "blue" : "fire";
   let paletteKey = (params.get("palette") || "").trim().toLowerCase();
   if (!PALETTE_KEYS.includes(paletteKey)) paletteKey = defaultPalette;
-
-  function parseNum(raw, fallback) {
-    if (typeof raw !== "string") return fallback;
-    const s = raw.trim();
-    if (s === "") return fallback;
-    const v = Number(s);
-    return Number.isFinite(v) ? v : fallback;
-  }
-  function clamp(v, lo, hi) {
-    if (typeof v !== "number" || Number.isNaN(v)) return lo;
-    return v < lo ? lo : v > hi ? hi : v;
-  }
 
   let mirrorMode = params.get("mirror") === "1";
   const baseSpeed = clamp(parseNum(params.get("speed"), 1.0), 0.05, 5.0);
@@ -216,21 +208,13 @@
     vx: 0, vy: 0, energy: 0, surge: 0,
     sloshX: 0, sloshY: 0, sloshVx: 0, sloshVy: 0,
     emoTarget: 0, emo: 0,
-    lastMotionTs: 0,
-    prevFaceValid: false, prevFaceX: 0.5, prevFaceY: 0.5, prevFaceTs: 0,
     pointerActive: false, ptrLastX: 0, ptrLastY: 0, ptrLastTs: 0
   };
 
-  function resetMotionInput() {
-    phys.rawVx = 0;
-    phys.rawVy = 0;
-    phys.rawEnergy = 0;
-    phys.lastMotionTs = 0;
-    phys.prevFaceValid = false;
-  }
+  const motionInput = createMotionInput(phys, motionGain);
 
   function resetPhysicsState() {
-    resetMotionInput();
+    motionInput.reset();
     phys.vx = 0;
     phys.vy = 0;
     phys.energy = 0;
@@ -246,7 +230,7 @@
   function clearPointer() {
     if (!phys.pointerActive) return;
     phys.pointerActive = false;
-    resetMotionInput();
+    motionInput.reset();
   }
 
   // Interactive pointer movement testing (great in ?preview=1 or ?debug=1)
@@ -274,120 +258,29 @@
     window.addEventListener("blur", clearPointer);
   }
 
-  // Independent SSE connections (framing movement + optional emotion energy)
-  let frameEs = null, frameGen = 0, frameRetry = null, frameDelayMs = 500;
-  let emoEs = null, emoGen = 0, emoRetry = null, emoDelayMs = 500;
-  let destroyed = false;
-
-  function disconnectFrameSse() {
-    frameGen += 1;
-    if (frameRetry !== null) { clearTimeout(frameRetry); frameRetry = null; }
-    if (frameEs) { frameEs.close(); frameEs = null; }
-    if (!phys.pointerActive) resetMotionInput();
-  }
-
-  function disconnectEmoSse() {
-    emoGen += 1;
-    if (emoRetry !== null) { clearTimeout(emoRetry); emoRetry = null; }
-    if (emoEs) { emoEs.close(); emoEs = null; }
-    phys.emoTarget = 0;
-  }
-
-  function disconnectSse() {
-    disconnectFrameSse();
-    disconnectEmoSse();
-  }
-
-  function connectFrameSse() {
-    if (!motionEnabled || destroyed || document.hidden || window.location.protocol === "file:") return;
-    disconnectFrameSse();
-    const myGen = frameGen;
-    const fsrc = new EventSource("/api/framing/events");
-    frameEs = fsrc;
-    fsrc.onopen = () => {
-      if (myGen !== frameGen || destroyed || frameEs !== fsrc) { fsrc.close(); return; }
-      frameDelayMs = 500;
-    };
-    fsrc.onmessage = (ev) => {
-      if (myGen !== frameGen || destroyed || frameEs !== fsrc || phys.pointerActive) return;
-      try {
-        const st = JSON.parse(ev.data);
-        if (st && st.motion && typeof st.motion.energy === "number" && Number.isFinite(st.motion.energy)) {
-          const signX = mirrorMode ? -1 : 1;
-          const mvx = typeof st.motion.vx === "number" && Number.isFinite(st.motion.vx) ? st.motion.vx : 0;
-          const mvy = typeof st.motion.vy === "number" && Number.isFinite(st.motion.vy) ? st.motion.vy : 0;
-          phys.rawVx = clamp(mvx * signX * motionGain, -1.5, 1.5);
-          phys.rawVy = clamp(mvy * motionGain, -1.5, 1.5);
-          phys.rawEnergy = clamp(st.motion.energy * motionGain, 0.0, 1.2);
-          phys.lastMotionTs = performance.now();
-          phys.prevFaceValid = false;
-        } else if (st && st.face && st.face.valid && Number.isFinite(st.face.x) && Number.isFinite(st.face.y)) {
-          const now = performance.now();
-          if (phys.prevFaceValid && now > phys.prevFaceTs) {
-            const dt = Math.max(0.01, (now - phys.prevFaceTs) * 0.001);
-            const signX = mirrorMode ? -1 : 1;
-            const rvx = Math.tanh(((st.face.x - phys.prevFaceX) / dt) * 1.4) * signX;
-            const rvy = Math.tanh(((st.face.y - phys.prevFaceY) / dt) * 1.4);
-            phys.rawVx = clamp(rvx * motionGain, -1.5, 1.5);
-            phys.rawVy = clamp(rvy * motionGain, -1.5, 1.5);
-            phys.rawEnergy = clamp(Math.hypot(rvx, rvy) * motionGain, 0.0, 1.2);
-          }
-          phys.prevFaceValid = true;
-          phys.prevFaceX = st.face.x;
-          phys.prevFaceY = st.face.y;
-          phys.prevFaceTs = now;
-          phys.lastMotionTs = now;
-        } else {
-          resetMotionInput();
+  // One stream for the movement and one for the emotion, so that each reconnects on its own.
+  const streams = [];
+  if (window.location.protocol !== "file:") {
+    if (motionEnabled) {
+      streams.push(createEventStream("/api/framing/events", {
+        onState(st) {
+          if (!phys.pointerActive) motionInput.read(st, mirrorMode);
+        },
+        onError() {
+          if (!phys.pointerActive) motionInput.reset();
         }
-      } catch {}
-    };
-    fsrc.onerror = () => {
-      if (myGen !== frameGen || destroyed || frameEs !== fsrc) return;
-      fsrc.close();
-      frameEs = null;
-      if (!phys.pointerActive) resetMotionInput();
-      if (frameRetry !== null) { clearTimeout(frameRetry); frameRetry = null; }
-      const delay = frameDelayMs;
-      frameDelayMs = Math.min(5000, frameDelayMs * 2);
-      frameRetry = setTimeout(() => { frameRetry = null; connectFrameSse(); }, delay);
-    };
-  }
-
-  function connectEmoSse() {
-    if (!reactive || destroyed || document.hidden || window.location.protocol === "file:") return;
-    disconnectEmoSse();
-    const myGen = emoGen;
-    const esrc = new EventSource("/api/emotion/events");
-    emoEs = esrc;
-    esrc.onopen = () => {
-      if (myGen !== emoGen || destroyed || emoEs !== esrc) { esrc.close(); return; }
-      emoDelayMs = 500;
-    };
-    esrc.onmessage = (ev) => {
-      if (myGen !== emoGen || destroyed || emoEs !== esrc) return;
-      try {
-        const st = JSON.parse(ev.data);
-        phys.emoTarget = (st && st.enabled !== false && st.visible)
-          ? (typeof st.confidence === "number" && Number.isFinite(st.confidence) ? clamp(st.confidence, 0, 1) : 0.7)
-          : 0.0;
-      } catch {}
-    };
-    esrc.onerror = () => {
-      if (myGen !== emoGen || destroyed || emoEs !== esrc) return;
-      esrc.close();
-      emoEs = null;
-      phys.emoTarget = 0;
-      if (emoRetry !== null) { clearTimeout(emoRetry); emoRetry = null; }
-      const delay = emoDelayMs;
-      emoDelayMs = Math.min(5000, emoDelayMs * 2);
-      emoRetry = setTimeout(() => { emoRetry = null; connectEmoSse(); }, delay);
-    };
-  }
-
-  function connectSse() {
-    connectFrameSse();
-    connectEmoSse();
+      }));
+    }
+    if (reactive) {
+      streams.push(createEventStream("/api/emotion/events", {
+        onState(st) {
+          phys.emoTarget = st && st.enabled !== false && st.visible
+            ? (Number.isFinite(st.confidence) ? clamp(st.confidence, 0, 1) : 0.7)
+            : 0;
+        },
+        onError() { phys.emoTarget = 0; }
+      }));
+    }
   }
 
   // Particle system for sparks, embers, and fluid micro-droplets
@@ -636,21 +529,7 @@
       }
     }
 
-    // Decay stale SSE motion samples when framing updates pause
-    if (!phys.pointerActive && phys.lastMotionTs > 0 && now - phys.lastMotionTs > 450) {
-      const dec = Math.exp(-dt * 6.5);
-      phys.rawVx *= dec;
-      phys.rawVy *= dec;
-      phys.rawEnergy *= dec;
-      if (phys.rawEnergy < 0.001 && Math.abs(phys.rawVx) < 0.001 && Math.abs(phys.rawVy) < 0.001) {
-        phys.rawVx = 0;
-        phys.rawVy = 0;
-        phys.rawEnergy = 0;
-      }
-      if (now - phys.lastMotionTs > 1000) {
-        phys.prevFaceValid = false;
-      }
-    }
+    if (!phys.pointerActive) motionInput.fadeWhenStale(now, dt);
 
     // Smooth movement physics & detect sudden motion surges
     const prevE = phys.energy;
@@ -877,7 +756,7 @@
       }
     }
 
-    if (!document.hidden && !destroyed) {
+    if (pageActive()) {
       rafId = requestAnimationFrame(draw);
     } else {
       rafId = null;
@@ -885,7 +764,7 @@
   }
 
   function startLoop() {
-    if (rafId !== null || destroyed || document.hidden) return;
+    if (rafId !== null || !pageActive()) return;
     lastTs = performance.now();
     rafId = requestAnimationFrame(draw);
   }
@@ -917,14 +796,6 @@
     }
   });
 
-  window.addEventListener("online", () => {
-    if (destroyed || document.hidden) return;
-    frameDelayMs = 500;
-    emoDelayMs = 500;
-    if (!frameEs) connectFrameSse();
-    if (!emoEs) connectEmoSse();
-  });
-
   function clearCanvases() {
     ctx.clearRect(0, 0, w, h);
     if (fxCanvas.width > 0 && fxCanvas.height > 0) {
@@ -932,43 +803,24 @@
     }
   }
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
+  watchPage({
+    start() {
+      resize();
+      streams.forEach((s) => s.connect());
+      startLoop();
+    },
+    stop() {
       stopLoop();
       particles.length = 0;
       clearCanvases();
       clearPointer();
       resetPhysicsState();
-      disconnectSse();
-    } else {
-      frameDelayMs = 500;
-      emoDelayMs = 500;
-      resize();
-      connectSse();
-      startLoop();
-    }
+      streams.forEach((s) => s.disconnect());
+    },
+    online() { streams.forEach((s) => s.retryNow()); }
   });
 
-  window.addEventListener("pagehide", (ev) => {
-    if (!ev || !ev.persisted) destroyed = true;
-    stopLoop();
-    particles.length = 0;
-    clearCanvases();
-    clearPointer();
-    resetPhysicsState();
-    disconnectSse();
-  });
-  window.addEventListener("pageshow", (ev) => {
-    if (ev && ev.persisted && !destroyed && !document.hidden) {
-      frameDelayMs = 500;
-      emoDelayMs = 500;
-      resize();
-      connectSse();
-      startLoop();
-    }
-  });
-
-  connectSse();
+  streams.forEach((s) => s.connect());
   startLoop();
 })();
 </script>
