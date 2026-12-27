@@ -44,7 +44,7 @@ for name in ${PAGES}; do
 done
 
 # Some of these are links to scripts in src/server/web/; a broken one fails here.
-for js in docs/*.js; do
+for js in docs/*.js docs/js/*.js; do
     node --check "${js}"
     echo "ok ${js}"
 done

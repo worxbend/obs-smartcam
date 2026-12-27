@@ -1,6 +1,6 @@
 // Gesture reaction preview for the site, with the drawing code of the app's /reactions page
 // (flat_reactions.js). The art is the part of the app's /emoji/art.json that the reactions use.
-window.createSmartcamVfx = function createSmartcamVfx(canvas) {
+function createReactionPlayer(canvas) {
   const ctx = canvas.getContext("2d", { alpha: true });
   let paused = false;
 
@@ -81,4 +81,4 @@ window.createSmartcamVfx = function createSmartcamVfx(canvas) {
       startLoop();
     }
   };
-};
+}

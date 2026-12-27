@@ -52,8 +52,8 @@ for (const line of lines) {
 assert(cases.D === 8 && cases.R > 0 && cases.F > 0, `art_dump printed too little: ${JSON.stringify(cases)}`);
 
 // The site has its own copy of the outlines that the reactions use.
-const siteArt = JSON.parse(/^ *const art = (.*);$/m.exec(read("docs/vfx.js"))[1]);
-assert.deepEqual(siteArt.outlines, art.outlines.slice(0, siteArt.outlines.length), "docs/vfx.js: outlines");
-assert(siteArt.outlines.length >= 3, "docs/vfx.js: outlines missing");
+const siteArt = JSON.parse(/^ *const art = (.*);$/m.exec(read("docs/js/reaction-player.js"))[1]);
+assert.deepEqual(siteArt.outlines, art.outlines.slice(0, siteArt.outlines.length), "docs/js/reaction-player.js: outlines");
+assert(siteArt.outlines.length >= 3, "docs/js/reaction-player.js: outlines missing");
 
 console.log(`ok: ${cases.R} reaction pictures and ${cases.F} face pictures match`);
