@@ -521,7 +521,7 @@ void test_zero_and_boundary_values() {
                      cz, err));
     CHECK(cz.max_frames == 0 && cz.framing.deadzone == 0.0f &&
           cz.framing.smooth_tau_sec == 0.0f && cz.framing.lost_hold_ms == 0 &&
-          cz.trigger.hold_ms == 0 && cz.calibrate_ms == 0 && cz.neutral_bias == 0.0f &&
+          cz.trigger.hold_ms == 0 && cz.calibrate && cz.calibrate_ms == 0 && cz.neutral_bias == 0.0f &&
           cz.trigger.hysteresis == 0.0f && cz.trigger.smooth_alpha == 0.0f &&
           cz.trigger.threshold == 0.0f && cz.face_conf == 0.0f && cz.hand_conf == 0.0f &&
           cz.reactions.hold_ms == 0 && cz.reactions.cooldown_ms == 0);
@@ -1021,26 +1021,6 @@ void test_framing_values_set_before() {
     CHECK(pre.req_frame_width == 0 && pre.req_frame_height == 0);
 }
 
-// Empty string rejected for --frame-aspect and --frame-size on CLI,
-// while direct parse_aspect_ratio("") / parse_frame_size("") remain accepted as auto
-void test_empty_frame_values() {
-    std::string err;
-    AppConfig c_empty_ar{};
-    err.clear();
-    CHECK(!parse_args({"--frame-aspect", ""}, c_empty_ar, err));
-    CHECK(!err.empty());
-
-    AppConfig c_empty_sz{};
-    err.clear();
-    CHECK(!parse_args({"--frame-size", ""}, c_empty_sz, err));
-    CHECK(!err.empty());
-
-    float ar = 1.5f;
-    int fw = 640, fh = 480;
-    CHECK(parse_aspect_ratio("", ar, err) && ar == 0.0f);
-    CHECK(parse_frame_size("", fw, fh, err) && fw == 0 && fh == 0);
-}
-
 // --out-svg rejects ENOTDIR (/dev/null/out.svg and file-as-dir) and ELOOP (symlink loop)
 void test_out_svg_unusable_parents() {
     std::string err;
@@ -1097,11 +1077,11 @@ void test_out_svg_unusable_parents() {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
-// Whitespace-only values rejected for --frame-aspect / --frame-size on CLI,
+// Empty and whitespace-only values rejected for --frame-aspect / --frame-size on CLI,
 // while direct parse_aspect_ratio("") / parse_frame_size("") remain auto
 void test_blank_frame_values() {
     std::string err;
-    for (const char* blank : {" ", "   ", "\t\n", " \r\t "}) {
+    for (const char* blank : {"", " ", "   ", "\t\n", " \r\t "}) {
         AppConfig c_ar{};
         CHECK(!parse_args({"--frame-aspect", blank}, c_ar, err));
         CHECK(err == "Empty value for --frame-aspect");
@@ -1148,15 +1128,6 @@ void test_last_flag_wins() {
     CHECK(!rep.trigger.enabled[0] && rep.trigger.enabled[4] && rep.trigger.enabled[7]);
     CHECK(!rep.enable_camera);
     CHECK(rep.device == "/dev/video3");
-}
-
-// --calibrate-ms 0 enables cfg.calibrate == true
-void test_calibrate_ms_zero() {
-    std::string err;
-    AppConfig cal0{};
-    CHECK(parse_args({"--calibrate-ms", "0"}, cal0, err));
-    CHECK(cal0.calibrate);
-    CHECK(cal0.calibrate_ms == 0);
 }
 
 // --list-devices skips validation/deferred parsers, yields to --help/--version,
@@ -1214,11 +1185,9 @@ int main() {
     test_finite_helpers();
     test_null_argv();
     test_framing_values_set_before();
-    test_empty_frame_values();
     test_out_svg_unusable_parents();
     test_blank_frame_values();
     test_last_flag_wins();
-    test_calibrate_ms_zero();
     test_list_devices_precedence();
 
     std::cout << "All AppConfig CLI tests passed!\n";
