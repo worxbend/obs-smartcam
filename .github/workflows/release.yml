@@ -159,6 +159,7 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
+          # This covers the whole app too (live_app_test, live_session_test), so it builds ncnn, without TSan.
           # GCC 12 ships libtsan2, avoiding GCC 11 libtsan0's glibc 2.35 pthread_mutex_unlock interception bug on Ubuntu 22.04.
           cmake -S . -B build-tsan -G Ninja \
             -DCMAKE_C_COMPILER=gcc-12 \

@@ -2,132 +2,20 @@
 #include "cli_runtime.hpp"
 #include "test_hands.hpp"
 #include "test_http_helpers.hpp"
+#include "test_process.hpp"
 
-#include <cerrno>
 #include <climits>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <poll.h>
 #include <sstream>
 #include <string>
-#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
 namespace {
-
-struct CmdResult {
-    int exit_code = -1;
-    bool signaled = false;
-    int term_sig = 0;
-    std::string out;
-    std::string err;
-};
-
-struct RunBinaryOptions {
-    std::filesystem::path cwd{};
-    int signal_on_trigger = 0;
-    std::string trigger_substring{};
-};
-
-// Stands in for the user's home, so that models installed there are never picked up.
-const std::string& empty_home() {
-    static const std::string dir = [] {
-        std::string tmpl = (std::filesystem::temp_directory_path() / "smartcam_home_XXXXXX").string();
-        CHECK(::mkdtemp(tmpl.data()) != nullptr);
-        return tmpl;
-    }();
-    return dir;
-}
-
-CmdResult run_binary(const std::string& bin_path,
-                     const std::vector<std::string>& args,
-                     const RunBinaryOptions& opts = {}) {
-    int out_pipe[2] = {-1, -1};
-    int err_pipe[2] = {-1, -1};
-    CHECK(::pipe(out_pipe) == 0);
-    CHECK(::pipe(err_pipe) == 0);
-    const std::string& home = empty_home();
-
-    const pid_t pid = ::fork();
-    CHECK(pid >= 0);
-
-    if (pid == 0) {
-        ::dup2(out_pipe[1], STDOUT_FILENO);
-        ::dup2(err_pipe[1], STDERR_FILENO);
-        ::close(out_pipe[0]);
-        ::close(out_pipe[1]);
-        ::close(err_pipe[0]);
-        ::close(err_pipe[1]);
-        if (!opts.cwd.empty() && ::chdir(opts.cwd.c_str()) != 0) {
-            _exit(126);
-        }
-        if (::setenv("HOME", home.c_str(), 1) != 0 || ::setenv("XDG_DATA_HOME", home.c_str(), 1) != 0) {
-            _exit(126);
-        }
-
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 2);
-        argv.push_back(const_cast<char*>(bin_path.c_str()));
-        for (const auto& a : args) {
-            argv.push_back(const_cast<char*>(a.c_str()));
-        }
-        argv.push_back(nullptr);
-        ::execv(bin_path.c_str(), argv.data());
-        _exit(127);
-    }
-
-    ::close(out_pipe[1]);
-    ::close(err_pipe[1]);
-
-    CmdResult res;
-    bool signal_sent = false;
-    pollfd pfds[2] = {
-        {out_pipe[0], POLLIN, 0},
-        {err_pipe[0], POLLIN, 0},
-    };
-    int open_fds = 2;
-    char buf[4096];
-    while (open_fds > 0) {
-        const int pr = ::poll(pfds, 2, 45000);
-        if (pr < 0 && errno == EINTR) continue;
-        CHECK(pr > 0);
-        for (int i = 0; i < 2; ++i) {
-            if (pfds[i].fd < 0) continue;
-            if ((pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
-                const ssize_t n = ::read(pfds[i].fd, buf, sizeof(buf));
-                if (n > 0) {
-                    (i == 0 ? res.out : res.err).append(buf, static_cast<size_t>(n));
-                    if (i == 0 && opts.signal_on_trigger != 0 && !signal_sent &&
-                        res.out.find(opts.trigger_substring) != std::string::npos) {
-                        CHECK(::kill(pid, opts.signal_on_trigger) == 0);
-                        signal_sent = true;
-                    }
-                } else if (n == 0 || (n < 0 && errno != EINTR)) {
-                    ::close(pfds[i].fd);
-                    pfds[i].fd = -1;
-                    --open_fds;
-                }
-            }
-        }
-    }
-
-    int status = 0;
-    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (WIFEXITED(status)) {
-        res.exit_code = WEXITSTATUS(status);
-    } else if (WIFSIGNALED(status)) {
-        res.signaled = true;
-        res.term_sig = WTERMSIG(status);
-    }
-    if (opts.signal_on_trigger != 0) {
-        CHECK(signal_sent);
-    }
-    return res;
-}
 
 void write_dummy_model_pair(const std::filesystem::path& dir, const std::string& stem) {
     std::error_code ec;

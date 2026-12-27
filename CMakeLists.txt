@@ -380,6 +380,13 @@ smartcam_add_test(main_cli_test
     ARGS $<TARGET_FILE:obs-smartcam>
     LABELS cli
 )
+smartcam_add_test(live_app_test
+    LIBS obs_smartcam_capture
+    DEFS SMARTCAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
+    DEPENDS obs-smartcam
+    ARGS $<TARGET_FILE:obs-smartcam>
+    LABELS cli server vision tsan_safe
+)
 smartcam_add_test(server_unit_test
     LIBS obs_smartcam_core
     LABELS server unit tsan_safe
