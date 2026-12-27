@@ -676,10 +676,9 @@ private:
         }
         ofe::AnalysisRequest request;
         if (emotion_active_ && has_tracked_face(fctx)) {
-            ofe::PixelRoi roi;
-            ofe::compute_emotion_roi(fctx.faces[static_cast<size_t>(fctx.framing.tracked_face_index)], is_scrfd_,
-                                     fctx.frame->width, fctx.frame->height, roi.x1, roi.y1, roi.x2, roi.y2);
-            request.emotion_roi = roi;
+            request.emotion_roi = ofe::compute_emotion_roi(
+                fctx.faces[static_cast<size_t>(fctx.framing.tracked_face_index)], is_scrfd_,
+                fctx.frame->width, fctx.frame->height);
         }
         request.hands = hands_active_ &&
                         (!hands_submitted_ || frame_count_ - last_hands_frame_ >= static_cast<uint64_t>(cfg_.hand_skip));

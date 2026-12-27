@@ -252,14 +252,14 @@ void test_compute_emotion_roi_bounds() {
     f.y1 = 100.0f;
     f.x2 = 200.0f;
     f.y2 = 240.0f;
-    int rx1 = 0, ry1 = 0, rx2 = 0, ry2 = 0;
-    compute_emotion_roi(f, false, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 100 && ry1 == 100 && rx2 == 200 && ry2 == 240);
+    PixelRoi roi;
+    roi = compute_emotion_roi(f, false, 640, 480);
+    CHECK(roi.x1 == 100 && roi.y1 == 100 && roi.x2 == 200 && roi.y2 == 240);
 
-    compute_emotion_roi(f, true, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 < 100 && rx2 > 200);
-    CHECK(ry1 < 100 && ry2 < 240);
-    CHECK(rx1 >= 0 && rx2 <= 640 && ry1 >= 0 && ry2 <= 480);
+    roi = compute_emotion_roi(f, true, 640, 480);
+    CHECK(roi.x1 < 100 && roi.x2 > 200);
+    CHECK(roi.y1 < 100 && roi.y2 < 240);
+    CHECK(roi.x1 >= 0 && roi.x2 <= 640 && roi.y1 >= 0 && roi.y2 <= 480);
 
     // Non-finite face box stays safely within frame bounds
     FaceBox nan_f{};
@@ -267,40 +267,40 @@ void test_compute_emotion_roi_bounds() {
     nan_f.y1 = 10.0f;
     nan_f.x2 = 50.0f;
     nan_f.y2 = 60.0f;
-    compute_emotion_roi(nan_f, true, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 0 && ry1 == 0 && rx2 == 640 && ry2 == 480);
+    roi = compute_emotion_roi(nan_f, true, 640, 480);
+    CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 640 && roi.y2 == 480);
 
     // Zero frame size safely returns zeroed box
-    compute_emotion_roi(f, true, 0, 0, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 0 && ry1 == 0 && rx2 == 0 && ry2 == 0);
-    compute_emotion_roi(f, false, -10, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 0 && ry1 == 0 && rx2 == 0 && ry2 == 0);
+    roi = compute_emotion_roi(f, true, 0, 0);
+    CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 0 && roi.y2 == 0);
+    roi = compute_emotion_roi(f, false, -10, 480);
+    CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 0 && roi.y2 == 0);
 
     // Border clamping on all 4 edges (both SCRFD and RetinaFace)
     FaceBox top_left{-25.0f, -30.0f, 40.0f, 50.0f, 0.9f, false, {}};
-    compute_emotion_roi(top_left, true, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 0 && ry1 == 0 && rx2 > rx1 && rx2 <= 640 && ry2 > ry1 && ry2 <= 480);
-    compute_emotion_roi(top_left, false, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 0 && ry1 == 0 && rx2 == 40 && ry2 == 50);
+    roi = compute_emotion_roi(top_left, true, 640, 480);
+    CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 > roi.x1 && roi.x2 <= 640 && roi.y2 > roi.y1 && roi.y2 <= 480);
+    roi = compute_emotion_roi(top_left, false, 640, 480);
+    CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 40 && roi.y2 == 50);
 
     FaceBox bot_right{600.0f, 430.0f, 690.0f, 520.0f, 0.9f, false, {}};
-    compute_emotion_roi(bot_right, true, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 >= 0 && rx1 < rx2 && rx2 == 640);
-    CHECK(ry1 >= 0 && ry1 < ry2 && ry2 <= 480);
-    compute_emotion_roi(bot_right, false, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 600 && ry1 == 430 && rx2 == 640 && ry2 == 480);
+    roi = compute_emotion_roi(bot_right, true, 640, 480);
+    CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 == 640);
+    CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
+    roi = compute_emotion_roi(bot_right, false, 640, 480);
+    CHECK(roi.x1 == 600 && roi.y1 == 430 && roi.x2 == 640 && roi.y2 == 480);
 
     // Degenerate box at far bottom-right pixel still yields valid >=1px ROI
     FaceBox tiny_corner{639.0f, 479.0f, 639.0f, 479.0f, 0.9f, false, {}};
-    compute_emotion_roi(tiny_corner, false, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 639 && ry1 == 479 && rx2 == 640 && ry2 == 480);
-    compute_emotion_roi(tiny_corner, true, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 >= 0 && rx1 < rx2 && rx2 <= 640 && ry1 >= 0 && ry1 < ry2 && ry2 <= 480);
+    roi = compute_emotion_roi(tiny_corner, false, 640, 480);
+    CHECK(roi.x1 == 639 && roi.y1 == 479 && roi.x2 == 640 && roi.y2 == 480);
+    roi = compute_emotion_roi(tiny_corner, true, 640, 480);
+    CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640 && roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
 
     // Inf coordinate safely falls back to full frame
     FaceBox inf_f{0.0f, 0.0f, std::numeric_limits<float>::infinity(), 100.0f, 0.9f, false, {}};
-    compute_emotion_roi(inf_f, false, 640, 480, rx1, ry1, rx2, ry2);
-    CHECK(rx1 == 0 && ry1 == 0 && rx2 == 640 && ry2 == 480);
+    roi = compute_emotion_roi(inf_f, false, 640, 480);
+    CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 640 && roi.y2 == 480);
 }
 
 void test_ema_smoothing_and_no_face_reset() {
@@ -945,7 +945,7 @@ void test_config_clamps_include_neutral_zero_bounds_and_roi_extremes() {
 
     // (d) compute_emotion_roi: 1x1 frame, inverted boxes, and +/-3e38f extreme coordinates
     {
-        int rx1 = 0, ry1 = 0, rx2 = 0, ry2 = 0;
+        PixelRoi roi;
 
         for (bool is_scrfd : {false, true}) {
             for (const FaceBox& fb : {
@@ -953,8 +953,8 @@ void test_config_clamps_include_neutral_zero_bounds_and_roi_extremes() {
                      FaceBox{-50.0f, -50.0f, 50.0f, 50.0f, 0.9f, false, {}},
                      FaceBox{10.0f, 10.0f, 20.0f, 20.0f, 0.9f, false, {}},
                  }) {
-                compute_emotion_roi(fb, is_scrfd, 1, 1, rx1, ry1, rx2, ry2);
-                CHECK(rx1 == 0 && ry1 == 0 && rx2 == 1 && ry2 == 1);
+                roi = compute_emotion_roi(fb, is_scrfd, 1, 1);
+                CHECK(roi.x1 == 0 && roi.y1 == 0 && roi.x2 == 1 && roi.y2 == 1);
             }
         }
 
@@ -963,9 +963,9 @@ void test_config_clamps_include_neutral_zero_bounds_and_roi_extremes() {
                      FaceBox{300.0f, 300.0f, 100.0f, 100.0f, 0.9f, false, {}},
                      FaceBox{640.0f, 480.0f, 0.0f, 0.0f, 0.9f, false, {}},
                  }) {
-                compute_emotion_roi(inv, is_scrfd, 640, 480, rx1, ry1, rx2, ry2);
-                CHECK(rx1 >= 0 && rx1 < rx2 && rx2 <= 640);
-                CHECK(ry1 >= 0 && ry1 < ry2 && ry2 <= 480);
+                roi = compute_emotion_roi(inv, is_scrfd, 640, 480);
+                CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
+                CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
             }
         }
 
@@ -976,9 +976,9 @@ void test_config_clamps_include_neutral_zero_bounds_and_roi_extremes() {
                      FaceBox{-3e38f, -3e38f, -3e38f, -3e38f, 0.9f, false, {}},
                      FaceBox{3e38f, -3e38f, -3e38f, 3e38f, 0.9f, false, {}},
                  }) {
-                compute_emotion_roi(huge, is_scrfd, 640, 480, rx1, ry1, rx2, ry2);
-                CHECK(rx1 >= 0 && rx1 < rx2 && rx2 <= 640);
-                CHECK(ry1 >= 0 && ry1 < ry2 && ry2 <= 480);
+                roi = compute_emotion_roi(huge, is_scrfd, 640, 480);
+                CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
+                CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
             }
         }
     }
@@ -1038,16 +1038,16 @@ void test_monotonic_hold_and_overflow_safe_roi() {
 
     // compute_emotion_roi with both endpoints >= 2e38f (or <= -2e38f) where (x1 + x2) overflows
     // float32 while overflow-safe midpoints stay finite and strictly clamped in-bounds.
-    int rx1 = 0, ry1 = 0, rx2 = 0, ry2 = 0;
+    PixelRoi roi;
     for (bool is_scrfd : {false, true}) {
         for (const FaceBox& fb : {
                  FaceBox{2.5e38f, 100.0f, 3.0e38f, 300.0f, 0.9f, false, {}},
                  FaceBox{2.0e38f, 2.0e38f, 3.0e38f, 3.0e38f, 0.9f, false, {}},
                  FaceBox{-3.0e38f, -3.0e38f, -2.0e38f, -2.0e38f, 0.9f, false, {}},
              }) {
-            compute_emotion_roi(fb, is_scrfd, 640, 480, rx1, ry1, rx2, ry2);
-            CHECK(rx1 >= 0 && rx1 < rx2 && rx2 <= 640);
-            CHECK(ry1 >= 0 && ry1 < ry2 && ry2 <= 480);
+            roi = compute_emotion_roi(fb, is_scrfd, 640, 480);
+            CHECK(roi.x1 >= 0 && roi.x1 < roi.x2 && roi.x2 <= 640);
+            CHECK(roi.y1 >= 0 && roi.y1 < roi.y2 && roi.y2 <= 480);
         }
     }
 }

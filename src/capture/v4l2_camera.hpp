@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture/mjpeg_replay.hpp"
+#include "features/frame.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,12 +20,6 @@ struct VideoDeviceInfo {
     std::string driver;
     std::string bus_info;
     std::vector<std::string> formats;
-};
-
-struct FrameRGB {
-    int width = 0;
-    int height = 0;
-    std::vector<uint8_t> data; // RGB24, width * height * 3 bytes
 };
 
 // Enumerate Linux V4L2 video capture devices (skips metadata-only nodes).

@@ -639,6 +639,10 @@ int main() {
         CHECK(fd.is_loaded() && fd.model_name() == "RetinaFace_mobile320");
         (void)fd.detect_rgb(rgb64.data(), 64, 64);
 
+        // The kind stays when a model is unloaded, so its boxes are never taken for those of SCRFD
+        CHECK(!fd.load_from_memory(FaceModelKind::Scrfd10gKps, EmbeddedModelData{}, false, 2, err));
+        CHECK(!fd.is_loaded() && fd.kind() == FaceModelKind::RetinaFace320);
+
         // Huge cpu_threads -> clamped to 64T on CPU
         CHECK(fd.load_from_memory(FaceModelKind::RetinaFace320, in_memory(param_txt.c_str(), bin_bytes.data(), bin_bytes.size()), false, 4096, err));
         CHECK(fd.is_loaded());
@@ -934,8 +938,7 @@ int main() {
         golden_face(FaceModelKind::Scrfd2_5gKps, "scrfd_2.5g_kps", {307, 83, 478, 305}, 0.799f);
         golden_face(FaceModelKind::RetinaFace320, "RetinaFace_mobile320", {303, 75, 476, 301}, 0.9995f);
 
-        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-        compute_emotion_roi(face, true, w, h, x1, y1, x2, y2);
+        const auto [x1, y1, x2, y2] = compute_emotion_roi(face, true, w, h);
         const auto golden_emotion = [&](EmotionModelKind kind, const std::string& name) {
             EmotionClassifier classifier;
             CHECK(classifier.load(kind, file(name + ".ncnn.param"), file(name + ".ncnn.bin"), false, 2, err));

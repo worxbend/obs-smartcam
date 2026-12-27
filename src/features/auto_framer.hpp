@@ -23,13 +23,6 @@ struct AutoFrameConfig {
     int64_t lost_hold_ms = 2000;   // hold last framing for this long after face disappears
 };
 
-struct CropRect {
-    float x = 0.0f; // top-left X in source pixels
-    float y = 0.0f; // top-left Y in source pixels
-    float w = 0.0f; // width in source pixels
-    float h = 0.0f; // height in source pixels
-};
-
 struct FramingState {
     bool camera_enabled = true;
     bool auto_frame = true;

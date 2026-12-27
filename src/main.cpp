@@ -374,12 +374,11 @@ bool run_single_image_face_and_emotion(const ofe::AppConfig& cfg,
         if (stop_requested()) {
             return false;
         }
-        int rx1 = 0, ry1 = 0, rx2 = 0, ry2 = 0;
-        ofe::compute_emotion_roi(
-            face, is_scrfd_detector(*models.detector), frame.width, frame.height, rx1, ry1, rx2, ry2);
+        const ofe::PixelRoi roi = ofe::compute_emotion_roi(
+            face, is_scrfd_detector(*models.detector), frame.width, frame.height);
         const auto t_emo0 = std::chrono::steady_clock::now();
         pred = models.classifier->predict_roi_rgb(
-            frame.data.data(), frame.width, frame.height, rx1, ry1, rx2, ry2);
+            frame.data.data(), frame.width, frame.height, roi.x1, roi.y1, roi.x2, roi.y2);
         const auto t_emo1 = std::chrono::steady_clock::now();
         emo_ms = std::chrono::duration<double, std::milli>(t_emo1 - t_emo0).count();
         if (stop_requested()) {

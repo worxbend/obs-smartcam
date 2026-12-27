@@ -116,7 +116,6 @@ bool parse_emotion_list(const std::string& csv, std::array<bool, kNumEmotions>& 
 
 // Normalize SCRFD face box into an MTCNN/RetinaFace-compatible ROI for EmotiEffLib emotion models
 // (prevents SCRFD's narrower/lower box from clipping eyebrows or horizontally stretching 224x224 input).
-void compute_emotion_roi(const FaceBox& f, bool is_scrfd, int frame_w, int frame_h,
-                         int& rx1, int& ry1, int& rx2, int& ry2);
+PixelRoi compute_emotion_roi(const FaceBox& f, bool is_scrfd, int frame_w, int frame_h);
 
 } // namespace ofe

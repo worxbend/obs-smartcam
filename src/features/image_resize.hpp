@@ -1,6 +1,6 @@
 #pragma once
 
-#include "features/auto_framer.hpp"
+#include "features/geometry.hpp"
 
 #include <cstdint>
 

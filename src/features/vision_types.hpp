@@ -20,6 +20,13 @@ struct FaceBox {
     std::array<FaceLandmark, 5> landmarks{};
 };
 
+struct PixelRoi {
+    int x1 = 0;
+    int y1 = 0;
+    int x2 = 0;
+    int y2 = 0;
+};
+
 enum class FaceModelKind {
     Scrfd10gKps,    // Best accuracy & landmark stability (640px dynamic, 8.1 MB)
     Scrfd2_5gKps,   // Fast high-accuracy (640px dynamic, 1.6 MB)
