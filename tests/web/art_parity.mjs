@@ -7,23 +7,18 @@ import { readFileSync } from "node:fs";
 const MAX_POINT_ERROR = 1e-5; // art_dump prints six decimals
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-function between(path, start, end) {
-  const text = read(path), from = text.indexOf(start), to = text.indexOf(end);
-  assert(from >= 0 && to > from, `${path}: markers "${start}" and "${end}" not found`);
-  return text.slice(from, to);
-}
 
 const dump = execFileSync(process.argv[2], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 const [artJson, ...lines] = dump.trimEnd().split("\n");
 const art = JSON.parse(artJson);
 
 const document = { createElement: () => ({ getContext: () => ({}) }) };
-const clamp = (v, lo, hi) => (typeof v !== "number" || Number.isNaN(v) ? lo : v < lo ? lo : v > hi ? hi : v);
-const { reactionShapes, EFFECTS } = new Function("document", "clamp", "loaded",
-  between("src/server/web/reactions.html", "// --- flat reactions:", "// --- end flat reactions") +
-  "art = loaded; return { reactionShapes, EFFECTS };")(document, clamp, art);
-const faceShapes = new Function(
-  between("src/server/web/emotion.html", "// --- flat faces:", "// --- end flat faces") + "return faceShapes;")();
+const shared = (name) => read(`src/server/web/${name}.js`);
+const { reactionShapes, EFFECTS } = new Function("document", "outlines",
+  `${shared("util")}${shared("flat_reactions")} return createFlatReactions(() => outlines);`)(document, art.outlines);
+const faces = /\/\/ --- flat faces:[^]*?\/\/ --- end flat faces/.exec(read("src/server/web/emotion.html"));
+assert(faces, "src/server/web/emotion.html: markers of the flat faces not found");
+const faceShapes = new Function(`${faces[0]}\nreturn faceShapes;`)();
 
 const pageShapes = {
   R: (kind, ...numbers) => reactionShapes(kind, ...numbers),

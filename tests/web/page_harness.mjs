@@ -1,13 +1,26 @@
 // Runs the script of an overlay page without a browser: a fake clock, DOM, canvas, EventSource and
 // fetch. It knows nothing about layout or pixels; it records what the page does.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const FRAME_MS = 1000 / 60;
 const START_MS = 1000; // performance.now() of a page that has just loaded
 
-export const WEB_DIR = new URL("../../src/server/web/", import.meta.url);
-export const readPage = (name, dir = WEB_DIR) => readFileSync(new URL(`${name}.html`, dir), "utf8");
+// The complete pages by name, as they are built into the app: { camera: "<!doctype html>...", ... }
+export function readPages(names) {
+  const dir = mkdtempSync(join(tmpdir(), "smartcam-pages-"));
+  try {
+    const script = fileURLToPath(new URL("../../cmake/embed_web.cmake", import.meta.url));
+    execFileSync("cmake", [`-DPAGES_DIR=${dir}`, "-P", script]);
+    return Object.fromEntries(names.map((name) => [name, readFileSync(join(dir, `${name}.html`), "utf8")]));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
 
 // Same structure as /emoji/art.json, with simple outlines and one color per face.
 function makeArt() {

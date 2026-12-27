@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareScene } from "./compare_pages.mjs";
-import { ART, loadPage, readPage, settle } from "./page_harness.mjs";
+import { ART, loadPage, readPages, settle } from "./page_harness.mjs";
 
 const FRAMING = "/api/framing/events", EMOTION = "/api/emotion/events", REACTIONS = "/api/reactions/events";
-const html = Object.fromEntries(["camera", "emotion", "mask", "reactions"].map((name) => [name, readPage(name)]));
+const html = readPages(["camera", "emotion", "mask", "reactions"]);
 
 async function open(name, query = "", options = {}) {
   const page = loadPage(html[name], { query, ...options });

@@ -9,6 +9,8 @@ on:
     paths:
       - "docs/**"
       - "src/server/web/**"
+      - "cmake/embed_web.cmake"
+      - "tests/web/**"
       - "scripts/check_web_js.sh"
       - ".github/workflows/pages.yml"
   pull_request:
@@ -16,6 +18,8 @@ on:
     paths:
       - "docs/**"
       - "src/server/web/**"
+      - "cmake/embed_web.cmake"
+      - "tests/web/**"
       - "scripts/check_web_js.sh"
       - ".github/workflows/pages.yml"
   workflow_run:
@@ -63,8 +67,6 @@ jobs:
         run: |
           sh -n docs/install.sh
           shellcheck docs/install.sh
-          node --check docs/app.js
-          node --check docs/vfx.js
           ./scripts/check_web_js.sh
 
   deploy:
@@ -93,6 +95,7 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
+      # Follows the links from docs/ to the scripts in src/server/web/.
       - name: Upload static site artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:

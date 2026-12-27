@@ -1,9 +1,11 @@
 // Plays the same scenes on two versions of the overlay pages and compares everything they do: canvas
 // calls, styles, texts, connections and requests. Run it before and after a refactor.
 // Usage: node compare_pages.mjs <old dir> <new dir> [page...]   (directories with <page>.html files)
-// The files must be complete pages, as the server sends them.
+// The files must be complete pages, as cmake -DPAGES_DIR=<dir> -P cmake/embed_web.cmake writes them.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadPage, readPage, settle } from "./page_harness.mjs";
+import { loadPage, settle } from "./page_harness.mjs";
 
 const combine = (...lists) => lists.reduce((all, list) => all.flatMap((a) => list.map((b) => [a, b].filter(Boolean).join("&"))), [""]);
 const PALETTES = ["fire", "blue", "plasma", "emerald", "void", " FIRE ", "unknown"];
@@ -207,10 +209,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error("Usage: node compare_pages.mjs <old dir> <new dir> [page...]");
     process.exit(2);
   }
-  const [from, to] = [oldDir, newDir].map((dir) => pathToFileURL(`${dir}/`));
   let failures = 0;
   for (const name of names.length ? names : Object.keys(QUERIES)) {
-    const [a, b] = [readPage(name, from), readPage(name, to)];
+    const [a, b] = [oldDir, newDir].map((dir) => readFileSync(join(dir, `${name}.html`), "utf8"));
     let calls = 0, scenes = 0;
     for (const query of QUERIES[name]) {
       for (const dpr of [1, 2]) {

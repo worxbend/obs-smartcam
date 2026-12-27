@@ -2,8 +2,13 @@
 # Included by CMakeLists.txt, this file adds a build step that runs it again as a script
 # (cmake -DOUT_FILE=... -P embed_web.cmake) whenever a page changes; the script writes a .cpp with one
 # function per page (see src/server/web_pages.hpp).
+#
+# A line "// @include name.js" in a page stands for the text of that script, so that pages can share
+# code and still are single files. The tests get the complete pages with
+# cmake -DPAGES_DIR=... -P embed_web.cmake.
 
 set(SMARTCAM_WEB_PAGES all camera emotion mask reactions)
+set(SMARTCAM_WEB_SCRIPTS flat_reactions util)
 set(SMARTCAM_WEB_DIR "${CMAKE_CURRENT_LIST_DIR}/../src/server/web")
 set(SMARTCAM_EMBED_WEB_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
 
@@ -11,10 +16,12 @@ function(smartcam_embed_web_pages target_name)
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated/web_pages.cpp")
     set(sources ${SMARTCAM_WEB_PAGES})
     list(TRANSFORM sources REPLACE "(.+)" "${SMARTCAM_WEB_DIR}/\\1.html")
+    set(scripts ${SMARTCAM_WEB_SCRIPTS})
+    list(TRANSFORM scripts REPLACE "(.+)" "${SMARTCAM_WEB_DIR}/\\1.js")
     add_custom_command(
         OUTPUT "${generated}"
         COMMAND "${CMAKE_COMMAND}" "-DOUT_FILE=${generated}" -P "${SMARTCAM_EMBED_WEB_SCRIPT}"
-        DEPENDS ${sources} "${SMARTCAM_EMBED_WEB_SCRIPT}"
+        DEPENDS ${sources} ${scripts} "${SMARTCAM_EMBED_WEB_SCRIPT}"
         COMMENT "Embedding web pages"
         VERBATIM
     )
@@ -26,12 +33,24 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
     string(APPEND cpp "#include \"server/web_pages.hpp\"\n\nnamespace ofe {\n\nusing namespace std::string_view_literals;\n")
     foreach(page IN LISTS SMARTCAM_WEB_PAGES)
         file(READ "${SMARTCAM_WEB_DIR}/${page}.html" html)
+        foreach(script IN LISTS SMARTCAM_WEB_SCRIPTS)
+            file(READ "${SMARTCAM_WEB_DIR}/${script}.js" js)
+            string(REPLACE "  // @include ${script}.js\n" "${js}" html "${html}")
+        endforeach()
+        if(html MATCHES "@include[^\n]*")
+            message(FATAL_ERROR "${page}.html: cannot resolve \"${CMAKE_MATCH_0}\" (is it in SMARTCAM_WEB_SCRIPTS?)")
+        endif()
         string(FIND "${html}" ")PAGE\"" delimiter_at)
         if(html STREQUAL "" OR NOT delimiter_at EQUAL -1)
             message(FATAL_ERROR "${page}.html is empty or contains the raw string delimiter )PAGE\"")
         endif()
+        if(PAGES_DIR)
+            file(WRITE "${PAGES_DIR}/${page}.html" "${html}")
+        endif()
         string(APPEND cpp "\nstd::string_view ${page}_page_html() {\n    return R\"PAGE(${html})PAGE\"sv;\n}\n")
     endforeach()
     string(APPEND cpp "\n} // namespace ofe\n")
-    file(WRITE "${OUT_FILE}" "${cpp}")
+    if(OUT_FILE)
+        file(WRITE "${OUT_FILE}" "${cpp}")
+    endif()
 endif()
