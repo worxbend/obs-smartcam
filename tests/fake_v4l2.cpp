@@ -39,6 +39,7 @@ struct State {
     std::deque<v4l2_buffer> filled; // waiting for DQBUF
     bool streaming = false;
     int times_started = 0;
+    int pictures_taken = 0;
 };
 
 State& state() {
@@ -125,6 +126,7 @@ int fake_ioctl(State& s, unsigned long request, void* arg) {
             if (s.filled.empty()) return fail(EAGAIN);
             *static_cast<v4l2_buffer*>(arg) = s.filled.front();
             s.filled.pop_front();
+            ++s.pictures_taken;
             return 0;
         case VIDIOC_STREAMON:
             s.streaming = true;
@@ -222,6 +224,12 @@ size_t buffers_in_driver() {
     State& s = state();
     const std::lock_guard<std::mutex> lk(s.mu);
     return s.queued.size() + s.filled.size();
+}
+
+int pictures_taken() {
+    State& s = state();
+    const std::lock_guard<std::mutex> lk(s.mu);
+    return s.pictures_taken;
 }
 
 bool streaming() {

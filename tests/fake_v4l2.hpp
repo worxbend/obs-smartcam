@@ -46,6 +46,7 @@ bool push(const Frame& frame);
 
 // Buffers the driver holds, waiting for a picture or filled.
 size_t buffers_in_driver();
+int pictures_taken(); // by DQBUF
 bool streaming();
 int times_started();
 

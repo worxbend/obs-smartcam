@@ -7,7 +7,9 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -144,11 +146,18 @@ void test_all_features(const std::string& bin) {
 }
 
 void test_background_removal(const std::string& bin) {
-    App app(bin, {"--remove-background", "--quiet"});
+    const std::string svg_path = empty_home() + "/emotion.svg";
+    const auto svg_has_face = [&] {
+        std::ifstream in(svg_path);
+        return std::string(std::istreambuf_iterator<char>(in), {}).find("<path") != std::string::npos;
+    };
+    App app(bin, {"--remove-background", "--quiet", "--out-svg", svg_path});
     app.expect("the emotion next to the background removal", [&] { return app.shows("/api/emotion/state", "\"visible\":true"); });
+    app.expect("the emotion in the SVG file", svg_has_face);
     const ofe::FrameRGB picture = snapshot(app);
     CHECK(is_green(picture, 0, 0) && !is_green(picture, 390, 200)); // the wall is gone, the face is not
     app.stop();
+    CHECK(std::filesystem::exists(svg_path) && !svg_has_face()); // OBS must not keep showing the last emotion
 }
 
 } // namespace

@@ -101,6 +101,16 @@ public:
         CHECK(wait_for([&] { return seq() > before; }));
     }
 
+    // Lets the camera deliver damaged pictures, and waits until the session has tried each of them.
+    void show_broken(int count) {
+        for (int i = 0; i < count; ++i) {
+            const int taken = fake_v4l2::pictures_taken();
+            const size_t buffers = fake_v4l2::buffers_in_driver();
+            CHECK(wait_for([] { return fake_v4l2::push({std::vector<uint8_t>(100, 0)}); }));
+            CHECK(wait_for([&] { return fake_v4l2::pictures_taken() > taken && fake_v4l2::buffers_in_driver() == buffers; }));
+        }
+    }
+
     // Alternates dark and bright pictures until the session reports movement.
     void show_movement() {
         uint8_t level = 20;
@@ -166,6 +176,43 @@ void test_stall() {
     session.finish();
 }
 
+// A few damaged pictures are not an outage: overlays hear nothing of them. Several in a row are one.
+void test_broken_pictures() {
+    Session session;
+    bool unnoticed = false;
+    for (int i = 0; i < 10 && !unnoticed; ++i) { // again if this test took so long that it was a real stall
+        session.show_movement();
+        const int64_t before = session.seq();
+        session.show_broken(3);
+        session.show(60);
+        unnoticed = session.seq() == before + 1; // only the good picture
+    }
+    CHECK(unnoticed);
+
+    session.show_movement();
+    const int64_t before = session.seq();
+    session.show_broken(4);
+    CHECK(wait_for([&] { return session.motion() == 0.0; }));
+    CHECK(session.seq() == before + 1);
+    CHECK(fake_v4l2::times_started() == 1);
+    session.finish();
+}
+
+// A framing reset over HTTP also forgets the last picture, so the next one is no movement.
+void test_framing_reset() {
+    Session session;
+    bool forgotten = false;
+    for (int i = 0; i < 5 && !forgotten; ++i) { // again if the session was not waiting for a picture
+        session.show_movement();
+        CHECK(http_request(session.port(), "POST", "/api/framing/reset").starts_with("HTTP/1.1 2"));
+        session.show(20); // taken before the session looks at the request
+        session.show(230);
+        forgotten = session.motion() == 0.0;
+    }
+    CHECK(forgotten);
+    session.finish();
+}
+
 // The camera is unplugged: movement and a running reaction end, and the picture returns with the camera.
 void test_unplug() {
     Session session;
@@ -226,6 +273,8 @@ void test_stop_while_unplugged() {
 
 int main() {
     test_stall();
+    test_broken_pictures();
+    test_framing_reset();
     test_unplug();
     test_other_size();
     test_busy_port();
