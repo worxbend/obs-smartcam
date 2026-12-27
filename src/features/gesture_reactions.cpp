@@ -101,6 +101,33 @@ ReactionKind detect_reaction_candidate_from_poses(const std::vector<HandLandmark
     return single_hand_reaction(poses[0]);
 }
 
+struct ReactionNames {
+    ReactionKind kind;
+    const char* id;
+    const char* label;
+    const char* emoji;
+    std::array<std::string_view, 2> aliases{}; // more names that parse_reaction_name() accepts
+};
+
+// In the order of reaction_ids(), which is also the order of the preview keys on /reactions.
+constexpr ReactionNames kReactions[] = {
+    {ReactionKind::ThumbsUp, "thumbs_up", "Thumbs Up", "👍", {"thumbsup", "like"}},
+    {ReactionKind::ThumbsDown, "thumbs_down", "Thumbs Down", "👎", {"thumbsdown", "dislike"}},
+    {ReactionKind::Balloons, "balloons", "Balloons", "🎈", {"peace"}},
+    {ReactionKind::Confetti, "confetti", "Confetti", "🎉"},
+    {ReactionKind::Fireworks, "fireworks", "Fireworks", "🎆"},
+    {ReactionKind::Rain, "rain", "Rain", "🌧️", {"storm"}},
+    {ReactionKind::Hearts, "hearts", "Hearts", "❤️", {"heart"}},
+    {ReactionKind::Lasers, "lasers", "Lasers", "🤘", {"laser", "rock"}},
+};
+
+const ReactionNames* find_reaction(ReactionKind kind) {
+    for (const ReactionNames& r : kReactions) {
+        if (r.kind == kind) return &r;
+    }
+    return nullptr; // None or not a reaction
+}
+
 } // namespace
 
 const char* hand_pose_name(HandPose pose) {
@@ -116,80 +143,36 @@ const char* hand_pose_name(HandPose pose) {
 }
 
 const char* reaction_id_str(ReactionKind kind) {
-    switch (kind) {
-        case ReactionKind::ThumbsUp: return "thumbs_up";
-        case ReactionKind::ThumbsDown: return "thumbs_down";
-        case ReactionKind::Fireworks: return "fireworks";
-        case ReactionKind::Rain: return "rain";
-        case ReactionKind::Balloons: return "balloons";
-        case ReactionKind::Confetti: return "confetti";
-        case ReactionKind::Hearts: return "hearts";
-        case ReactionKind::Lasers: return "lasers";
-        default: return "none";
-    }
+    const ReactionNames* names = find_reaction(kind);
+    return names ? names->id : "none";
 }
 
 const char* reaction_label_str(ReactionKind kind) {
-    switch (kind) {
-        case ReactionKind::ThumbsUp: return "Thumbs Up";
-        case ReactionKind::ThumbsDown: return "Thumbs Down";
-        case ReactionKind::Fireworks: return "Fireworks";
-        case ReactionKind::Rain: return "Rain";
-        case ReactionKind::Balloons: return "Balloons";
-        case ReactionKind::Confetti: return "Confetti";
-        case ReactionKind::Hearts: return "Hearts";
-        case ReactionKind::Lasers: return "Lasers";
-        default: return "";
-    }
+    const ReactionNames* names = find_reaction(kind);
+    return names ? names->label : "";
 }
 
 const char* reaction_emoji_str(ReactionKind kind) {
-    switch (kind) {
-        case ReactionKind::ThumbsUp: return "👍";
-        case ReactionKind::ThumbsDown: return "👎";
-        case ReactionKind::Fireworks: return "🎆";
-        case ReactionKind::Rain: return "🌧️";
-        case ReactionKind::Balloons: return "🎈";
-        case ReactionKind::Confetti: return "🎉";
-        case ReactionKind::Hearts: return "❤️";
-        case ReactionKind::Lasers: return "🤘";
-        default: return "";
-    }
+    const ReactionNames* names = find_reaction(kind);
+    return names ? names->emoji : "";
+}
+
+std::vector<std::string_view> reaction_ids() {
+    std::vector<std::string_view> ids;
+    for (const ReactionNames& r : kReactions) ids.push_back(r.id);
+    return ids;
 }
 
 bool parse_reaction_name(std::string_view name, ReactionKind& out) {
     const std::string s = to_lower(name);
-    if (s == "thumbs_up" || s == "thumbsup" || s == "like") {
-        out = ReactionKind::ThumbsUp;
-        return true;
+    if (s.empty()) {
+        return false; // an unused alias is empty too
     }
-    if (s == "thumbs_down" || s == "thumbsdown" || s == "dislike") {
-        out = ReactionKind::ThumbsDown;
-        return true;
-    }
-    if (s == "fireworks") {
-        out = ReactionKind::Fireworks;
-        return true;
-    }
-    if (s == "rain" || s == "storm") {
-        out = ReactionKind::Rain;
-        return true;
-    }
-    if (s == "balloons" || s == "peace") {
-        out = ReactionKind::Balloons;
-        return true;
-    }
-    if (s == "confetti") {
-        out = ReactionKind::Confetti;
-        return true;
-    }
-    if (s == "hearts" || s == "heart") {
-        out = ReactionKind::Hearts;
-        return true;
-    }
-    if (s == "lasers" || s == "laser" || s == "rock") {
-        out = ReactionKind::Lasers;
-        return true;
+    for (const ReactionNames& r : kReactions) {
+        if (s == r.id || s == r.aliases[0] || s == r.aliases[1]) {
+            out = r.kind;
+            return true;
+        }
     }
     return false;
 }

@@ -817,10 +817,16 @@ ObsServer::RouteOutcome ObsServer::handle_control_api_route(int fd, const HttpRe
         const std::string_view name = name_param.value_or(std::string_view{});
         ReactionKind rk = ReactionKind::None;
         if (!parse_reaction_name(name, rk)) {
+            std::string body = R"({"ok":false,"error":"invalid_reaction","valid":[)";
+            for (const std::string_view id : reaction_ids()) {
+                if (body.back() != '[') body += ',';
+                body.append("\"").append(id).append("\"");
+            }
+            body += "]}";
             send_http_response(
                 fd, {.status = "400 Bad Request",
                      .content_type = "application/json",
-                     .body = R"({"ok":false,"error":"invalid_reaction","valid":["thumbs_up","thumbs_down","balloons","confetti","fireworks","rain","hearts","lasers"]})",
+                     .body = body,
                      .origin = req.cors_origin,
                      .extra_headers = kCorpSameSite});
             return RouteOutcome::Responded;

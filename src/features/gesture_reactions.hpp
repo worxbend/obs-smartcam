@@ -73,6 +73,7 @@ const char* hand_pose_name(HandPose pose);
 const char* reaction_id_str(ReactionKind kind);
 const char* reaction_label_str(ReactionKind kind);
 const char* reaction_emoji_str(ReactionKind kind);
+std::vector<std::string_view> reaction_ids(); // of every reaction except None
 bool parse_reaction_name(std::string_view name, ReactionKind& out);
 
 // Classify a single hand's 21 landmarks into an orientation/scale-invariant pose.
