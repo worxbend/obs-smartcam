@@ -10,9 +10,9 @@ const watermarkBox = new Function(page.slice(from, to) + "return watermarkBox;")
 const plain = { contain: false, round: 0, centerY: 0.5, radius: 0, left: false };
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
-// Same size and margin as in the virtual camera (overlay_test): 9% and 3%.
+// Same size and margin as in the virtual camera (overlay_test): both 3%.
 const wide = watermarkBox(1280, 720, 16 / 9, 3.4, plain);
-assert(near(wide.h, 64.8) && near(wide.x + wide.w, 1280 - 21.6) && near(wide.y + wide.h, 720 - 21.6));
+assert(near(wide.h, 21.6) && near(wide.x + wide.w, 1280 - 21.6) && near(wide.y + wide.h, 720 - 21.6));
 // Away from the debug minimap, which takes the right 188 pixels.
 const debug = watermarkBox(1280, 720, 16 / 9, 3.4, { ...plain, left: true });
 assert(near(debug.x, 21.6) && debug.x + debug.w < 1280 - 188 && debug.y === wide.y);

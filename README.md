@@ -29,7 +29,7 @@ On Linux, opening a V4L2 webcam from an AI tool normally locks OBS Studio out of
 | **Gesture Reactions** | `/reactions` | **MediaPipe Hands** (BlazePalm + 21-point 3D landmarks for up to 2 hands) driving **8 flat animated effects** (hearts, balloons, confetti, fireworks, meteor shower, music, thumbs up and down). | `--reactions` / `--no-reactions` |
 | **Background Removal** | `/camera`, `/video`, virtual camera | Shows only you, on green for OBS's **Chroma Key** filter, or in front of a blurred room, a plain color or your own picture. Runs on the Vulkan GPU. If it ever fails, your room stays hidden. | `--remove-background` / `--no-remove-background` (off by default)<br>`--background blur` |
 | **Sharper Picture** | `/camera`, `/video`, virtual camera | Captures at 1080p, so zooming in keeps real detail, and sharpens on the GPU. | `--enhance` / `--no-enhance` (off by default) |
-| **Watermark** | `/camera`, `/all`, virtual camera | The Linux logo, "Linux camera" and the name of your distribution in the corner of the picture. | `--watermark` (off by default) |
+| **Watermark** | `/camera`, `/all`, virtual camera | The Linux logo, "linux-camera" and the name of your distribution in the corner of the picture. | `--watermark` (off by default) |
 | **Virtual Camera** | V4L2 device | Sends the auto-framed video to a `v4l2loopback` device, so Zoom, Meet, Discord and OBS see it as a normal webcam. Best-effort: if the device is missing or busy, everything else keeps running and it reconnects by itself. | `--virtual-cam` / `--no-virtual-cam` (off by default) |
 | **Animated Emotion Overlays** | `/emotion` *(alias `/`)* | **EmotiEffLib** 8-class facial expression classifier with neutral baseline calibration, hysteresis + hold smoothing, and **flat rounded-square faces** that blink, look around and morph between 40+ expressions at random. | `--emotion` / `--no-emotion` |
 | **Fluid, Flame & Fireball Masks** | `/mask`, `/camera` | Movement-reactive **Fluid Organic**, **Flame**, and **360° Comet Fireball** masks driven at 30 FPS by real-time face velocity + body motion — sloshing liquid ripples, wind-sheared flames, trailing meteor sparks, and 5 color palettes (`fire`, `blue`, `plasma`, `emerald`, `void`). | Always available |
@@ -255,7 +255,7 @@ Integrate with **Stream Deck**, OBS scripts, or shell hotkeys:
 | `--sharpness <0..1>` | `0.5` | Sharpening strength (implies `--enhance`) |
 | `--remove-background` / `--no-remove-background` | off | Show only you, on a green background, in the web feed and the virtual camera. In OBS, add a **Chroma Key** filter to make it transparent |
 | `--background <what>` | `green` | What to show behind you: `green`, `blur`, a color like `#1e1e2e`, or a JPEG file (implies `--remove-background`) |
-| `--watermark` | off | Show the Linux logo, "Linux camera" and your distribution's name over `/camera` (always readable, also with `?mirror=1`) and in the virtual camera. `/video` and `/snapshot.jpg` stay clean |
+| `--watermark` | off | Show the Linux logo, "linux-camera" and your distribution's name over `/camera` (always readable, also with `?mirror=1`) and in the virtual camera. `/video` and `/snapshot.jpg` stay clean |
 | `--frame-size <WxH>` | `auto` | Output stream resolution (e.g. `1280x720`, `720x720`) |
 | `--frame-fill <0.12..0.85>` | `0.34` | Desired face height fraction in framed output |
 | `--frame-headroom <0.18..0.65>` | `0.42` | Vertical face anchor from top of crop |

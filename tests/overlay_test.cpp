@@ -301,7 +301,7 @@ void test_watermark(const std::string& dir) {
                 }
             }
             const int margin = 3 * std::min(fw, fh) / 100;
-            CHECK(x0 > fw / 2 && y1 - y0 <= fh * 9 / 100 + 1 && y1 - y0 > fh / 25);
+            CHECK(x0 > fw / 2 && y1 - y0 <= fh * 3 / 100 + 1 && y1 - y0 > fh / 50);
             CHECK(std::abs(fw - 1 - x1 - margin) <= 2 && std::abs(fh - 1 - y1 - margin) <= 2);
         }
     }

@@ -273,7 +273,7 @@
     const ph = fit ? Math.min(sh, sw / picture) : sh;
     const right = (sw + pw) / 2, bottom = (sh + ph) / 2;
     const margin = 0.03 * Math.min(pw, ph);
-    let h = Math.min(0.09 * ph, 0.45 * pw / aspect);
+    let h = Math.min(0.03 * ph, 0.45 * pw / aspect);
     if (look.round > 0) {
       const r = look.round * Math.min(sw, sh) - margin / 2;
       h = Math.min(h, 0.2 * r, 1.1 * r / aspect);

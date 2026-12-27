@@ -124,7 +124,7 @@ Watermark make_watermark(std::string_view distribution) {
     art.push_back({kLogoDark, read_outline(tux, kLogoSize / 4950.0, kPad, kPad)});
 
     const double text_x = 2 * kPad + kLogoSize;
-    const double title_end = add_text(art, "Linux camera", text_x, 45.0, 29.0, kInk);
+    const double title_end = add_text(art, "linux-camera", text_x, 45.0, 29.0, kInk);
     const double name_end = add_text(art, name, text_x, 78.0, 23.0, kNameInk);
     Watermark mark;
     mark.width = std::max(title_end, name_end) + kPad + 4.0;
@@ -159,7 +159,7 @@ std::string watermark_svg(const Watermark& mark) {
 
 void draw_watermark(uint8_t* rgb, int width, int height, const Watermark& mark) {
     if (mark.shapes.empty()) return;
-    const double scale = std::min(0.09 * height / 100.0, 0.45 * width / mark.width);
+    const double scale = std::min(0.03 * height / 100.0, 0.45 * width / mark.width);
     const double margin = 0.03 * std::min(width, height);
     fill_shapes(rgb, width, height, mark.shapes, scale,
                 std::round(width - margin - mark.width * scale), std::round(height - margin - 100.0 * scale));

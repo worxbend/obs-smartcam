@@ -584,7 +584,7 @@ void print_cli_help(const char* argv0) {
               << "      --remove-background / --no-remove-background\n"
               << "                                Show only you, on a green background, for OBS's Chroma Key filter (default: off)\n"
               << "      --background <what>       green, blur, #rrggbb or a JPEG file (implies --remove-background)\n"
-              << "      --watermark               Show the Linux logo, \"Linux camera\" and your distribution's name in the corner of\n"
+              << "      --watermark               Show the Linux logo, \"linux-camera\" and your distribution's name in the corner of\n"
               << "                                /camera and the virtual camera; /video and /snapshot.jpg stay clean (default: off)\n"
               << "      --frame-size <WxH>        Output stream resolution, e.g. 1280x720 or 720x720 (default: auto)\n"
               << "      --frame-fill <0.12..0.85> Desired face height ratio in frame (default: " << format_fixed(d.framing.face_fill, 2) << ")\n"

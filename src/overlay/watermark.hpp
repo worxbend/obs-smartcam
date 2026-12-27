@@ -8,7 +8,7 @@
 
 namespace ofe {
 
-// The --watermark mark: the Linux logo beside "Linux camera" and the name of the distribution.
+// The --watermark mark: the Linux logo beside "linux-camera" and the name of the distribution.
 // Everything is a filled outline, so the browser and the virtual camera show the same without a font.
 struct Watermark {
     ArtShapes shapes; // 100 units tall and `width` units wide; empty = no watermark
