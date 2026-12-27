@@ -190,7 +190,8 @@ jobs:
           echo "--- Headless CLI & embedded model inference tests (isolated CWD) ---"
           VER_OUT="$(cd "${EMPTY_DIR}" && env -u DISPLAY -u WAYLAND_DISPLAY ./obs-smartcam --version)"
           echo "${VER_OUT}"
-          [[ "${VER_OUT}" == *"self-contained, 8 embedded models"* ]]
+          # package.sh already compared the exact count with the model list.
+          [[ "${VER_OUT}" =~ \(self-contained,\ [1-9][0-9]*\ embedded\ models\)$ ]]
 
           HELP_OUT="$(cd "${EMPTY_DIR}" && env -u DISPLAY -u WAYLAND_DISPLAY ./obs-smartcam --help)"
           printf '%s\n' "${HELP_OUT}" | sed -n '1,6p'
@@ -352,7 +353,7 @@ jobs:
           cat > release-body.md <<EOF
           ## 🎥 obs-smartcam \`${TAG}\` — Self-Contained Linux AI Webcam Studio
 
-          Every binary in this release is a **100% self-contained single executable** — built on **Ubuntu 22.04** (\`glibc >= 2.35\`) with **zero non-glibc shared libraries**, static **ncnn + Vulkan GPU** (automatic CPU fallback), static **libturbojpeg**, built-in pthread OpenMP, and **all 8 AI models embedded directly in demand-paged \`.rodata\`** (\`scrfd_10g_kps\`, \`scrfd_2.5g_kps\`, \`RetinaFace_mobile320\`, MediaPipe \`palm_full\` + \`hand_full\`, \`enet_b0_8_best_vgaf\`, \`mbf_va_mtl\`, and \`pphumanseg\`).
+          Every binary in this release is a **100% self-contained single executable** — built on **Ubuntu 22.04** (\`glibc >= 2.35\`) with **zero non-glibc shared libraries**, static **ncnn + Vulkan GPU** (automatic CPU fallback), static **libturbojpeg**, built-in pthread OpenMP, and **all AI models embedded directly in demand-paged \`.rodata\`** (\`scrfd_10g_kps\`, \`scrfd_2.5g_kps\`, \`RetinaFace_mobile320\`, MediaPipe \`palm_full\` + \`hand_full\`, \`enet_b0_8_best_vgaf\`, \`mbf_va_mtl\`, and \`pphumanseg\`).
 
           ### ⚡ One-Line Install (Auto-detects \`amd64\` / \`arm64\` + Verifies SHA-256)
           \`\`\`bash

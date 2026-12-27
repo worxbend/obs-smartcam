@@ -39,7 +39,7 @@ On Linux, opening a V4L2 webcam from an AI tool normally locks OBS Studio out of
 
 ## ⚡ Quick Start: Run & Connect to OBS in 60 Seconds
 
-Every release is a **100% self-contained single Linux binary** (`amd64` & `arm64`) with **zero non-glibc shared libraries**, static **ncnn Vulkan + CPU**, static **libturbojpeg**, built-in pthread OpenMP, and **all 8 AI models embedded directly in demand-paged `.rodata`** (unselected models are never paged into RAM).
+Every release is a **100% self-contained single Linux binary** (`amd64` & `arm64`) with **zero non-glibc shared libraries**, static **ncnn Vulkan + CPU**, static **libturbojpeg**, built-in pthread OpenMP, and **all AI models embedded directly in demand-paged `.rodata`** (unselected models are never paged into RAM).
 
 ### 1. Install
 
