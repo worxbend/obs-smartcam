@@ -647,7 +647,7 @@ const Art& art() {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Animation, mirrored by faceShapes() in emotion_page.hpp
+// Animation, mirrored by faceShapes() in src/server/web/emotion.html
 // ---------------------------------------------------------------------------------------------------
 constexpr int kPoseMs = 2600;
 constexpr int kMorphMs = 180;

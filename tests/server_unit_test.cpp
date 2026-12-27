@@ -4,11 +4,8 @@
 #include "server/socket_io.hpp"
 #include "server/sse_channel.hpp"
 #include "server/svg_file_writer.hpp"
-#include "server/web/camera_page.hpp"
+#include "server/web_pages.hpp"
 #include "overlay/flat_face.hpp"
-#include "server/web/emotion_page.hpp"
-#include "server/web/mask_page.hpp"
-#include "server/web/reactions_page.hpp"
 #include "test_http_helpers.hpp"
 #include "wait_for.hpp"
 #include "test_macros.hpp"
@@ -467,7 +464,7 @@ void test_http_protocol_helpers() {
 
 void test_embedded_web_overlay_and_svg_contracts() {
     // Reactions page embedded HTML contract
-    const std::string_view react_html = kReactionsPageHtml;
+    const std::string_view react_html = reactions_page_html();
     CHECK(react_html.find("OBS Gesture Reactions") != std::string_view::npos);
     CHECK(react_html.find("/api/reactions/events") != std::string_view::npos);
     CHECK(react_html.find("tid < lastTriggerId") != std::string_view::npos);
@@ -490,7 +487,7 @@ void test_embedded_web_overlay_and_svg_contracts() {
     CHECK(react_html.find("retryDelayMs = 500;\n      resize();\n      connect();") != std::string_view::npos);
 
     // Mask page embedded HTML contract
-    const std::string_view mask_html = kMaskPageHtml;
+    const std::string_view mask_html = mask_page_html();
     CHECK(mask_html.find("/api/framing/events") != std::string_view::npos);
     CHECK(mask_html.find("baseRadiusFor(") != std::string_view::npos);
     CHECK(mask_html.find("mode === \"mask\" && featherPx > 0") != std::string_view::npos);
@@ -551,7 +548,7 @@ void test_embedded_web_overlay_and_svg_contracts() {
     CHECK(mask_html.find("fbm(theta * 1.4, t * 2.1)") == std::string_view::npos);
 
     // Camera page embedded HTML contract (strict decoupling from /api/emotion/events)
-    const std::string_view cam_html = kCameraPageHtml;
+    const std::string_view cam_html = camera_page_html();
     CHECK(cam_html.find("OBS Auto-Framed Camera") != std::string_view::npos);
     CHECK(cam_html.find("/api/framing/events") != std::string_view::npos);
     CHECK(cam_html.find("/api/emotion/events") == std::string_view::npos);
@@ -620,7 +617,7 @@ void test_embedded_web_overlay_and_svg_contracts() {
     CHECK(cam_html.find("fbm(theta * 1.4, t * 2.1)") == std::string_view::npos);
 
     // Emotion page embedded HTML contract
-    const std::string_view emo_html = kEmotionPageHtml;
+    const std::string_view emo_html = emotion_page_html();
     CHECK(emo_html.find("OBS Face Emotion Overlay") != std::string_view::npos);
     CHECK(emo_html.find("/api/emotion/events") != std::string_view::npos);
     CHECK(emo_html.find("innerHTML") == std::string_view::npos);

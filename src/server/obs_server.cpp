@@ -1,11 +1,7 @@
 #include "server/obs_server.hpp"
 #include "server/socket_io.hpp"
-#include "server/web/camera_page.hpp"
+#include "server/web_pages.hpp"
 #include "overlay/flat_face.hpp"
-#include "server/web/emotion_page.hpp"
-#include "server/web/all_page.hpp"
-#include "server/web/mask_page.hpp"
-#include "server/web/reactions_page.hpp"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -571,15 +567,15 @@ ObsServer::RouteOutcome ObsServer::handle_page_route(int fd, const HttpRequestCo
     std::string_view html;
     std::string_view security = kPageSecurityHeaders;
     if (target == "/emotion" || target == "/emotion.html" || target == "/" || target == "/index.html") {
-        html = kEmotionPageHtml;
+        html = emotion_page_html();
     } else if (target == "/camera" || target == "/frame" || target == "/cam" || target == "/camera.html") {
-        html = kCameraPageHtml;
+        html = camera_page_html();
     } else if (target == "/reactions" || target == "/reactions.html") {
-        html = kReactionsPageHtml;
+        html = reactions_page_html();
     } else if (target == "/mask" || target == "/mask.html") {
-        html = kMaskPageHtml;
+        html = mask_page_html();
     } else if (target == "/all") {
-        html = kAllPageHtml;
+        html = all_page_html();
         security = kFramingPageSecurityHeaders;
     } else {
         return RouteOutcome::NotMatched;

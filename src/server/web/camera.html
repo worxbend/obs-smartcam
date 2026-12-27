@@ -1,15 +1,4 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Dedicated OBS Browser Source page for face-tracking & auto-framed camera output (/camera, /frame).
-// Supports built-in shapes:
-//   ?shape=circle|rounded|fluid|flame|fireball
-// Movement-reactive fluid, flame, and fireball masks clip the live auto-framed video AND render
-// a 60 FPS GPU-smooth glowing liquid/fire/ember aura directly around the contour (?border=0 to disable aura).
-inline constexpr std::string_view kCameraPageHtml = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -1021,6 +1010,3 @@ inline constexpr std::string_view kCameraPageHtml = R"HTML(<!doctype html>
 </script>
 </body>
 </html>
-)HTML";
-
-} // namespace ofe

@@ -1,19 +1,4 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Dedicated OBS Browser Source page for movement-reactive masks & glowing camera frames (/mask).
-// Supports:
-//   ?style=fluid|flame|fireball  (default: fluid)
-//   ?mode=mask|ring|fire         (default: mask for fluid; fire for flame/fireball)
-//   ?palette=fire|blue|plasma|emerald|void
-//   ?motion=1                    (default: 1 — reacts to live face & body movement via /api/framing/events)
-//   ?reactive=1                  (optional — also modulates energy with live emotions via /api/emotion/events)
-//   ?mirror=1                    (flips horizontal motion vector to match mirrored camera)
-//   ?speed=1.0&wobble=0.065&radius=0.41&intensity=1.0&feather=0&preview=1&debug=1
-inline constexpr std::string_view kMaskPageHtml = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -989,6 +974,3 @@ inline constexpr std::string_view kMaskPageHtml = R"HTML(<!doctype html>
 </script>
 </body>
 </html>
-)HTML";
-
-} // namespace ofe

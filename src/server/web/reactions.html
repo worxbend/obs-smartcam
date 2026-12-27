@@ -1,12 +1,4 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Hand gesture reactions page (/reactions): flat animated shapes on a transparent canvas, idle when
-// nothing plays. The art comes from /emoji/art.json. Supports ?framed=1 (over /camera), ?mirror=1, ?debug=1.
-inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -810,6 +802,3 @@ inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
 </script>
 </body>
 </html>
-)HTML";
-
-} // namespace ofe

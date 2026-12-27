@@ -116,6 +116,7 @@ else()
 endif()
 
 include(cmake/embed_models.cmake)
+include(cmake/embed_web.cmake)
 
 set(SMARTCAM_CXX_WARN_FLAGS
     "$<$<COMPILE_LANGUAGE:CXX>:-Wall>"
@@ -189,6 +190,7 @@ add_library(obs_smartcam_core STATIC
     src/server/sse_channel.cpp
     src/server/svg_file_writer.cpp
 )
+smartcam_embed_web_pages(obs_smartcam_core)
 # These files read data from the network: an index out of range stops the program instead of
 # reading or writing past the end.
 set_source_files_properties(

@@ -1,13 +1,4 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Preview of the camera with the emotion and reaction overlays on top (/all), for a normal browser tab.
-// It runs no script: the /camera page inside sets --ratio to the picture's own, so that nothing is cropped
-// and the overlays line up.
-inline constexpr std::string_view kAllPageHtml = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -27,6 +18,3 @@ inline constexpr std::string_view kAllPageHtml = R"HTML(<!doctype html>
 </main>
 </body>
 </html>
-)HTML";
-
-} // namespace ofe

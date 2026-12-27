@@ -1,12 +1,4 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Emotion overlay page (/emotion, /): animated flat faces drawn on a canvas.
-// The art comes from /emoji/art.json. Supports ?track=1&framed=1&mirror=1, ?label=1, ?style=unicode, ?debug=1.
-inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -564,6 +556,3 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
 </script>
 </body>
 </html>
-)HTML";
-
-} // namespace ofe

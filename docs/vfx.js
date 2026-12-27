@@ -1,5 +1,5 @@
 // Gesture reaction preview for the site. The drawing code between the two markers and the art are
-// copied from obs-smartcam's /reactions page (src/server/web/reactions_page.hpp).
+// copied from obs-smartcam's /reactions page (src/server/web/reactions.html).
 window.createSmartcamVfx = function createSmartcamVfx(canvas) {
   const ctx = canvas.getContext("2d", { alpha: true });
   let paused = false;
