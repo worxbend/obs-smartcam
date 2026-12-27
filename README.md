@@ -188,7 +188,7 @@ flowchart LR
 - `src/vision/` — unified `FaceDetector` (`scrfd_10g_kps`, `scrfd_2.5g_kps`, `RetinaFace_mobile320`), `HandDetector` (MediaPipe BlazePalm + upright pure-C++ bilinear affine warp + 21-point landmarks), and optional `EmotionClassifier`, `BackgroundRemover` (PP-HumanSeg or Robust Video Matting) and `FrameSharpener`.
 - `src/features/` — pure-C++ zero-dependency feature logic (`AutoFramer`, `EmotionTrigger` / `NeutralCalibrator`, `ReactionTrigger`) compiled into `obs_smartcam_core` for fast millisecond unit testing.
 - `src/overlay/` — native drawing of the reactions and emotion faces for the virtual camera, with the same shapes as the browser pages.
-- `src/server/` — `ObsServer` with isolated SSE channels, threaded MJPEG broadcaster (0% encoding overhead when idle), REST control API, and the overlay pages in `src/server/web/*.html`, built into the binary.
+- `src/server/` — `ObsServer` with isolated SSE channels, threaded MJPEG broadcaster (0% encoding overhead when idle), REST control API, and the overlay pages in `src/server/web/*.html` with the scripts they share, built into the binary.
 
 ---
 
