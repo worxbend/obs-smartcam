@@ -268,6 +268,40 @@ ncnn::Mat warp_quad_rgb_to_planar_f32(const RgbImageView& src,
     return dst;
 }
 
+// `p` holds the 18 values of one anchor: the box and 7 points. Nothing if they are unusable.
+std::optional<PalmRegion> decode_palm(const Anchor& anc, const float* p, float score) {
+    for (int k = 0; k < 18; ++k) {
+        if (!std::isfinite(p[k])) return std::nullopt;
+    }
+    const float cx = p[0] / kPalmSize + anc.cx;
+    const float cy = p[1] / kPalmSize + anc.cy;
+    const float bw = p[2] / kPalmSize;
+    const float bh = p[3] / kPalmSize;
+    if (!std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(bw) || !std::isfinite(bh) ||
+        bw <= 0.0f || bh <= 0.0f) {
+        return std::nullopt;
+    }
+
+    PalmRegion r{};
+    r.score = score;
+    r.x1 = cx - bw * 0.5f;
+    r.y1 = cy - bh * 0.5f;
+    r.x2 = cx + bw * 0.5f;
+    r.y2 = cy + bh * 0.5f;
+    if (!std::isfinite(r.x1) || !std::isfinite(r.y1) ||
+        !std::isfinite(r.x2) || !std::isfinite(r.y2)) {
+        return std::nullopt;
+    }
+    for (int j = 0; j < 7; ++j) {
+        const float lx = (p[4 + 2 * j] + anc.cx * kPalmSize) / kPalmSize;
+        const float ly = (p[4 + 2 * j + 1] + anc.cy * kPalmSize) / kPalmSize;
+        if (!std::isfinite(lx) || !std::isfinite(ly)) return std::nullopt;
+        r.kps[j] = {lx, ly};
+    }
+    return r;
+}
+
 std::vector<PalmRegion> decode_palm_regions(const std::vector<Anchor>& anchors,
                                             const ncnn::Mat& cls,
                                             const ncnn::Mat& reg,
@@ -293,46 +327,8 @@ std::vector<PalmRegion> decode_palm_regions(const std::vector<Anchor>& anchors,
         const float score = sigmoid(raw_score);
         if (!std::isfinite(score) || !(score >= palm_thres)) continue;
 
-        const float* p = bboxes_ptr + i * 18;
-        bool reg_finite = true;
-        for (int k = 0; k < 18; ++k) {
-            if (!std::isfinite(p[k])) {
-                reg_finite = false;
-                break;
-            }
-        }
-        if (!reg_finite) continue;
-
-        const Anchor& anc = anchors[i];
-        const float cx = p[0] / kPalmSize + anc.cx;
-        const float cy = p[1] / kPalmSize + anc.cy;
-        const float bw = p[2] / kPalmSize;
-        const float bh = p[3] / kPalmSize;
-        if (!std::isfinite(cx) || !std::isfinite(cy) ||
-            !std::isfinite(bw) || !std::isfinite(bh) ||
-            bw <= 0.0f || bh <= 0.0f) {
-            continue;
-        }
-
-        PalmRegion r{};
-        r.score = score;
-        r.x1 = cx - bw * 0.5f;
-        r.y1 = cy - bh * 0.5f;
-        r.x2 = cx + bw * 0.5f;
-        r.y2 = cy + bh * 0.5f;
-        bool kps_finite = std::isfinite(r.x1) && std::isfinite(r.y1) &&
-                          std::isfinite(r.x2) && std::isfinite(r.y2);
-        for (int j = 0; j < 7 && kps_finite; ++j) {
-            const float lx = (p[4 + 2 * j] + anc.cx * kPalmSize) / kPalmSize;
-            const float ly = (p[4 + 2 * j + 1] + anc.cy * kPalmSize) / kPalmSize;
-            if (!std::isfinite(lx) || !std::isfinite(ly)) {
-                kps_finite = false;
-                break;
-            }
-            r.kps[j] = {lx, ly};
-        }
-        if (kps_finite) {
-            candidates.push_back(r);
+        if (const auto palm = decode_palm(anchors[i], bboxes_ptr + i * 18, score)) {
+            candidates.push_back(*palm);
         }
     }
     return candidates;

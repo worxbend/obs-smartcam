@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include "net.h"
 
 namespace ofe {
@@ -84,6 +85,55 @@ std::vector<Prior> build_retina_priors() {
     return priors;
 }
 
+// How the picture was fitted into the model input, and the largest coordinates in the picture.
+struct RetinaLetterbox {
+    float scale;
+    int pad_x;
+    int pad_y;
+    float max_x;
+    float max_y;
+};
+
+// `l` holds 4 box values, `lm` 10 landmark values or nullptr. Nothing if they are unusable or the face is tiny.
+std::optional<FaceBox> decode_retina_box(const Prior& p, const float* l, const float* lm, float score, const RetinaLetterbox& fit) {
+    if (!std::isfinite(l[0]) || !std::isfinite(l[1]) ||
+        !std::isfinite(l[2]) || !std::isfinite(l[3])) {
+        return std::nullopt;
+    }
+    const float cx = p.cx + l[0] * kRetinaVar0 * p.sx;
+    const float cy = p.cy + l[1] * kRetinaVar0 * p.sy;
+    const float bw = p.sx * std::exp(l[2] * kRetinaVar1);
+    const float bh = p.sy * std::exp(l[3] * kRetinaVar1);
+    if (!std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(bw) || !std::isfinite(bh)) {
+        return std::nullopt;
+    }
+
+    const auto [ar, pad_x, pad_y, max_x, max_y] = fit;
+    FaceBox box{};
+    box.x1 = std::clamp(((cx - bw * 0.5f) * kRetinaW - pad_x) / ar, 0.0f, max_x);
+    box.y1 = std::clamp(((cy - bh * 0.5f) * kRetinaH - pad_y) / ar, 0.0f, max_y);
+    box.x2 = std::clamp(((cx + bw * 0.5f) * kRetinaW - pad_x) / ar, 0.0f, max_x);
+    box.y2 = std::clamp(((cy + bh * 0.5f) * kRetinaH - pad_y) / ar, 0.0f, max_y);
+    box.score = score;
+
+    if (lm) {
+        box.has_landmarks = true;
+        for (int k = 0; k < 5; ++k) {
+            const float mx = lm[k * 2];
+            const float my = lm[k * 2 + 1];
+            if (!std::isfinite(mx) || !std::isfinite(my)) return std::nullopt;
+            const float lx = p.cx + mx * kRetinaVar0 * p.sx;
+            const float ly = p.cy + my * kRetinaVar0 * p.sy;
+            box.landmarks[k].x = std::clamp((lx * kRetinaW - pad_x) / ar, 0.0f, max_x);
+            box.landmarks[k].y = std::clamp((ly * kRetinaH - pad_y) / ar, 0.0f, max_y);
+        }
+    }
+
+    if (!is_finite_face_box(box) || !(box.x2 - box.x1 >= 8.0f) || !(box.y2 - box.y1 >= 8.0f)) return std::nullopt;
+    return box;
+}
+
 struct ScrfdOutput {
     int stride;
     ncnn::Mat score, bbox, kps;
@@ -108,6 +158,37 @@ bool run_scrfd(const ncnn::Net& net, const ncnn::Mat& in, ScrfdOutputs& out) {
     return extract_ncnn_outputs(net, "input.1", in, slots, 9);
 }
 
+// Channels of one anchor. `kps` is only read if `has_kps` is set.
+struct ScrfdChannels {
+    const float* bbox[4];
+    bool has_kps;
+    const float* kps[10];
+};
+
+// The box at the anchor point (cx, cy). Nothing if the model output is unusable.
+std::optional<FaceBox> decode_scrfd_box(const ScrfdChannels& ch, size_t idx, float cx, float cy, float fstride, float prob) {
+    const float dx = ch.bbox[0][idx] * fstride;
+    const float dy = ch.bbox[1][idx] * fstride;
+    const float dw = ch.bbox[2][idx] * fstride;
+    const float dh = ch.bbox[3][idx] * fstride;
+
+    FaceBox box{};
+    box.x1 = cx - dx;
+    box.y1 = cy - dy;
+    box.x2 = cx + dw + 1.0f;
+    box.y2 = cy + dh + 1.0f;
+    box.score = prob;
+    if (ch.has_kps) {
+        box.has_landmarks = true;
+        for (int k = 0; k < 5; ++k) {
+            box.landmarks[k].x = cx + ch.kps[k * 2][idx] * fstride;
+            box.landmarks[k].y = cy + ch.kps[k * 2 + 1][idx] * fstride;
+        }
+    }
+    if (!is_finite_face_box(box) || !(box.x2 > box.x1) || !(box.y2 > box.y1)) return std::nullopt;
+    return box;
+}
+
 void decode_scrfd_stride(const ScrfdOutput& out, float prob_thres, std::vector<FaceBox>& proposals) {
     const auto& [feat_stride, score_blob, bbox_blob, kps_blob] = out;
     if (!std::isfinite(prob_thres) || prob_thres > 1.0f) return;
@@ -129,17 +210,13 @@ void decode_scrfd_stride(const ScrfdOutput& out, float prob_thres, std::vector<F
     for (int q = 0; q < 2; ++q) {
         if (q >= score_blob.c || (q * 4 + 3) >= bbox_blob.c) break;
         const float* score_ptr = score_blob.channel(q);
-        const float* bbox_ptr[4] = {
-            bbox_blob.channel(q * 4 + 0),
-            bbox_blob.channel(q * 4 + 1),
-            bbox_blob.channel(q * 4 + 2),
-            bbox_blob.channel(q * 4 + 3),
-        };
-        const float* kps_ptr[10] = {};
-        if (has_kps) {
-            for (int c = 0; c < 10; ++c) {
-                kps_ptr[c] = kps_blob.channel(q * 10 + c);
-            }
+        ScrfdChannels ch{};
+        for (int c = 0; c < 4; ++c) {
+            ch.bbox[c] = bbox_blob.channel(q * 4 + c);
+        }
+        ch.has_kps = has_kps;
+        for (int c = 0; has_kps && c < 10; ++c) {
+            ch.kps[c] = kps_blob.channel(q * 10 + c);
         }
 
         for (int i = 0; i < h; ++i) {
@@ -148,30 +225,10 @@ void decode_scrfd_stride(const ScrfdOutput& out, float prob_thres, std::vector<F
             for (int j = 0; j < w; ++j) {
                 const size_t idx = row_off + static_cast<size_t>(j);
                 const float prob = score_ptr[idx];
-                if (std::isfinite(prob) && (prob >= prob_thres)) {
-                    const float dx = bbox_ptr[0][idx] * fstride;
-                    const float dy = bbox_ptr[1][idx] * fstride;
-                    const float dw = bbox_ptr[2][idx] * fstride;
-                    const float dh = bbox_ptr[3][idx] * fstride;
-
-                    const float cx = static_cast<float>(j) * fstride;
-
-                    FaceBox box{};
-                    box.x1 = cx - dx;
-                    box.y1 = cy - dy;
-                    box.x2 = cx + dw + 1.0f;
-                    box.y2 = cy + dh + 1.0f;
-                    box.score = prob;
-                    if (has_kps) {
-                        box.has_landmarks = true;
-                        for (int k = 0; k < 5; ++k) {
-                            box.landmarks[k].x = cx + kps_ptr[k * 2][idx] * fstride;
-                            box.landmarks[k].y = cy + kps_ptr[k * 2 + 1][idx] * fstride;
-                        }
-                    }
-                    if (is_finite_face_box(box) && box.x2 > box.x1 && box.y2 > box.y1) {
-                        proposals.push_back(box);
-                    }
+                if (!std::isfinite(prob) || !(prob >= prob_thres)) continue;
+                const float cx = static_cast<float>(j) * fstride;
+                if (const auto box = decode_scrfd_box(ch, idx, cx, cy, fstride, prob)) {
+                    proposals.push_back(*box);
                 }
             }
         }
@@ -444,8 +501,7 @@ std::vector<FaceBox> FaceDetector::detect_retinaface(const uint8_t* rgb, int wid
     }
 
     const bool has_lm = (ncnn_flat_fp32_elements(landms) > 0 && landms.w >= 10);
-    const float max_x = static_cast<float>(width - 1);
-    const float max_y = static_cast<float>(height - 1);
+    const RetinaLetterbox letterbox{ar, pad_x, pad_y, static_cast<float>(width - 1), static_cast<float>(height - 1)};
     std::vector<FaceBox> candidates;
     const int n_priors = static_cast<int>(impl_->retina_priors.size());
     const int rows = std::min({n_priors, conf.h, loc.h});
@@ -453,49 +509,9 @@ std::vector<FaceBox> FaceDetector::detect_retinaface(const uint8_t* rgb, int wid
         const float score = conf.row(i)[1];
         if (!std::isfinite(score) || !(score >= conf_thres)) continue;
 
-        const float* l = loc.row(i);
-        if (!std::isfinite(l[0]) || !std::isfinite(l[1]) ||
-            !std::isfinite(l[2]) || !std::isfinite(l[3])) {
-            continue;
-        }
-        const Prior& p = impl_->retina_priors[i];
-        const float cx = p.cx + l[0] * kRetinaVar0 * p.sx;
-        const float cy = p.cy + l[1] * kRetinaVar0 * p.sy;
-        const float bw = p.sx * std::exp(l[2] * kRetinaVar1);
-        const float bh = p.sy * std::exp(l[3] * kRetinaVar1);
-        if (!std::isfinite(cx) || !std::isfinite(cy) ||
-            !std::isfinite(bw) || !std::isfinite(bh)) {
-            continue;
-        }
-
-        FaceBox box{};
-        box.x1 = std::clamp(((cx - bw * 0.5f) * kRetinaW - pad_x) / ar, 0.0f, max_x);
-        box.y1 = std::clamp(((cy - bh * 0.5f) * kRetinaH - pad_y) / ar, 0.0f, max_y);
-        box.x2 = std::clamp(((cx + bw * 0.5f) * kRetinaW - pad_x) / ar, 0.0f, max_x);
-        box.y2 = std::clamp(((cy + bh * 0.5f) * kRetinaH - pad_y) / ar, 0.0f, max_y);
-        box.score = score;
-
-        if (has_lm && i < landms.h) {
-            const float* m = landms.row(i);
-            bool lm_valid = true;
-            box.has_landmarks = true;
-            for (int k = 0; k < 5; ++k) {
-                const float mx = m[k * 2];
-                const float my = m[k * 2 + 1];
-                if (!std::isfinite(mx) || !std::isfinite(my)) {
-                    lm_valid = false;
-                    break;
-                }
-                const float lx = p.cx + mx * kRetinaVar0 * p.sx;
-                const float ly = p.cy + my * kRetinaVar0 * p.sy;
-                box.landmarks[k].x = std::clamp((lx * kRetinaW - pad_x) / ar, 0.0f, max_x);
-                box.landmarks[k].y = std::clamp((ly * kRetinaH - pad_y) / ar, 0.0f, max_y);
-            }
-            if (!lm_valid) continue;
-        }
-
-        if (is_finite_face_box(box) && box.x2 - box.x1 >= 8.0f && box.y2 - box.y1 >= 8.0f) {
-            candidates.push_back(box);
+        const float* lm = has_lm && i < landms.h ? landms.row(i) : nullptr;
+        if (const auto box = decode_retina_box(impl_->retina_priors[i], loc.row(i), lm, score, letterbox)) {
+            candidates.push_back(*box);
         }
     }
 
