@@ -624,47 +624,45 @@ void test_incomplete_model_pairs() {
     const auto models_src = std::filesystem::path(SMARTCAM_MODELS_DIR);
     const auto rf_param = models_src / "RetinaFace_mobile320.ncnn.param";
     const auto rf_bin = models_src / "RetinaFace_mobile320.ncnn.bin";
-    if (std::filesystem::exists(rf_param) && std::filesystem::exists(rf_bin)) {
-        const auto partial_dir = tmp_dir / ("smartcam_partial_models_" + tag);
-        std::filesystem::create_directories(partial_dir, ec);
-        CHECK(!ec);
-        {
-            // Dangling scrfd_10g_kps.ncnn.param (missing .bin) alongside complete RetinaFace pair
-            std::ofstream ofs(partial_dir / "scrfd_10g_kps.ncnn.param");
-            ofs << "7767517\n0 0\n";
-        }
-        std::filesystem::copy_file(rf_param, partial_dir / "RetinaFace_mobile320.ncnn.param",
-                                   std::filesystem::copy_options::overwrite_existing, ec);
-        CHECK(!ec);
-        std::filesystem::copy_file(rf_bin, partial_dir / "RetinaFace_mobile320.ncnn.bin",
-                                   std::filesystem::copy_options::overwrite_existing, ec);
-        CHECK(!ec);
-
-        const auto r_fb = run_binary(bin, {
-            "--cpu",
-            "--no-emotion",
-            "--no-reactions",
-            "--models-dir", partial_dir.string(),
-            "--image", valid_jpg.string(),
-        });
-        CHECK(r_fb.exit_code == 0);
-        CHECK(r_fb.err.find("falling back to RetinaFace_mobile320") != std::string::npos);
-        CHECK(r_fb.out.find("RetinaFace_mobile320") != std::string::npos);
-
-        // Remove RetinaFace .bin so neither pair is complete: fallback must not trigger
-        std::filesystem::remove(partial_dir / "RetinaFace_mobile320.ncnn.bin", ec);
-        const auto r_nofb = run_binary(bin, {
-            "--cpu",
-            "--no-emotion",
-            "--no-reactions",
-            "--models-dir", partial_dir.string(),
-            "--image", valid_jpg.string(),
-        });
-        CHECK(r_nofb.exit_code == 1);
-        CHECK(r_nofb.err.find("falling back to RetinaFace_mobile320") == std::string::npos);
-
-        std::filesystem::remove_all(partial_dir, ec);
+    const auto partial_dir = tmp_dir / ("smartcam_partial_models_" + tag);
+    std::filesystem::create_directories(partial_dir, ec);
+    CHECK(!ec);
+    {
+        // Dangling scrfd_10g_kps.ncnn.param (missing .bin) alongside complete RetinaFace pair
+        std::ofstream ofs(partial_dir / "scrfd_10g_kps.ncnn.param");
+        ofs << "7767517\n0 0\n";
     }
+    std::filesystem::copy_file(rf_param, partial_dir / "RetinaFace_mobile320.ncnn.param",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    CHECK(!ec);
+    std::filesystem::copy_file(rf_bin, partial_dir / "RetinaFace_mobile320.ncnn.bin",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    CHECK(!ec);
+
+    const auto r_fb = run_binary(bin, {
+        "--cpu",
+        "--no-emotion",
+        "--no-reactions",
+        "--models-dir", partial_dir.string(),
+        "--image", valid_jpg.string(),
+    });
+    CHECK(r_fb.exit_code == 0);
+    CHECK(r_fb.err.find("falling back to RetinaFace_mobile320") != std::string::npos);
+    CHECK(r_fb.out.find("RetinaFace_mobile320") != std::string::npos);
+
+    // Remove RetinaFace .bin so neither pair is complete: fallback must not trigger
+    std::filesystem::remove(partial_dir / "RetinaFace_mobile320.ncnn.bin", ec);
+    const auto r_nofb = run_binary(bin, {
+        "--cpu",
+        "--no-emotion",
+        "--no-reactions",
+        "--models-dir", partial_dir.string(),
+        "--image", valid_jpg.string(),
+    });
+    CHECK(r_nofb.exit_code == 1);
+    CHECK(r_nofb.err.find("falling back to RetinaFace_mobile320") == std::string::npos);
+
+    std::filesystem::remove_all(partial_dir, ec);
 }
 
 // Regular-file validation: directories named like .ncnn.param/.bin are ignored
@@ -694,29 +692,27 @@ void test_directories_are_not_models() {
     const auto models_src = std::filesystem::path(SMARTCAM_MODELS_DIR);
     const auto rf_param = models_src / "RetinaFace_mobile320.ncnn.param";
     const auto rf_bin = models_src / "RetinaFace_mobile320.ncnn.bin";
-    if (std::filesystem::exists(rf_param) && std::filesystem::exists(rf_bin)) {
-        std::filesystem::create_directories(dir_models / "scrfd_10g_kps.ncnn.param", ec);
-        CHECK(!ec);
-        std::filesystem::create_directories(dir_models / "scrfd_10g_kps.ncnn.bin", ec);
-        CHECK(!ec);
-        std::filesystem::copy_file(rf_param, dir_models / "RetinaFace_mobile320.ncnn.param",
-                                   std::filesystem::copy_options::overwrite_existing, ec);
-        CHECK(!ec);
-        std::filesystem::copy_file(rf_bin, dir_models / "RetinaFace_mobile320.ncnn.bin",
-                                   std::filesystem::copy_options::overwrite_existing, ec);
-        CHECK(!ec);
+    std::filesystem::create_directories(dir_models / "scrfd_10g_kps.ncnn.param", ec);
+    CHECK(!ec);
+    std::filesystem::create_directories(dir_models / "scrfd_10g_kps.ncnn.bin", ec);
+    CHECK(!ec);
+    std::filesystem::copy_file(rf_param, dir_models / "RetinaFace_mobile320.ncnn.param",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    CHECK(!ec);
+    std::filesystem::copy_file(rf_bin, dir_models / "RetinaFace_mobile320.ncnn.bin",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    CHECK(!ec);
 
-        const auto r_dir_fb = run_binary(bin, {
-            "--cpu",
-            "--no-emotion",
-            "--no-reactions",
-            "--models-dir", dir_models.string(),
-            "--image", valid_jpg.string(),
-        });
-        CHECK(r_dir_fb.exit_code == 0);
-        CHECK(r_dir_fb.err.find("falling back to RetinaFace_mobile320") != std::string::npos);
-        CHECK(r_dir_fb.out.find("RetinaFace_mobile320") != std::string::npos);
-    }
+    const auto r_dir_fb = run_binary(bin, {
+        "--cpu",
+        "--no-emotion",
+        "--no-reactions",
+        "--models-dir", dir_models.string(),
+        "--image", valid_jpg.string(),
+    });
+    CHECK(r_dir_fb.exit_code == 0);
+    CHECK(r_dir_fb.err.find("falling back to RetinaFace_mobile320") != std::string::npos);
+    CHECK(r_dir_fb.out.find("RetinaFace_mobile320") != std::string::npos);
 
     std::filesystem::remove_all(dir_models, ec);
 }
