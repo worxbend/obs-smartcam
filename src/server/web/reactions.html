@@ -82,6 +82,7 @@
   window.addEventListener("resize", resize);
 
   // @include util.js
+  // @include live_events.js
   // @include flat_reactions.js
   let art = null;
   const { EFFECTS, reactionShapes, fillShapes } = createFlatReactions(() => art.outlines);
@@ -90,10 +91,9 @@
   const effects = [];
   let artLoading = false;
   let rafId = null;
-  let destroyed = false;
 
   function loadArt() {
-    if (art || artLoading || destroyed) return;
+    if (art || artLoading || pageClosed) return;
     artLoading = true;
     fetch("/emoji/art.json", { cache: "no-cache" })
       .then((resp) => (resp.ok ? resp.json() : null))
@@ -143,7 +143,7 @@
   }
 
   function startLoop() {
-    if (rafId !== null || destroyed || document.hidden || effects.length === 0 || !art) return;
+    if (rafId !== null || !pageActive() || effects.length === 0 || !art) return;
     rafId = requestAnimationFrame(draw);
   }
 
@@ -162,10 +162,6 @@
   loadArt();
 
   let lastTriggerId = -1;
-  let es = null;
-  let connGen = 0;
-  let retryTimer = null;
-  let retryDelayMs = 500;
 
   function applyState(st) {
     if (!st || typeof st !== "object") return;
@@ -201,72 +197,20 @@
     }
   }
 
-  function disconnect() {
-    connGen += 1;
-    if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
-    if (es) { es.close(); es = null; }
-  }
+  const events = createEventStream("/api/reactions/events", { onOpen: loadArt, onState: applyState });
 
-  function connect() {
-    if (destroyed || document.hidden) return;
-    disconnect();
-    const myGen = connGen;
-    const src = new EventSource("/api/reactions/events");
-    es = src;
-    src.onopen = () => {
-      if (myGen !== connGen || destroyed || es !== src) { src.close(); return; }
-      retryDelayMs = 500;
-      loadArt();
-    };
-    src.onmessage = (ev) => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      try { applyState(JSON.parse(ev.data)); } catch {}
-    };
-    src.onerror = () => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      src.close();
-      es = null;
-      if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
-      const delay = retryDelayMs;
-      retryDelayMs = Math.min(5000, retryDelayMs * 2);
-      retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
-    };
-  }
-
-  window.addEventListener("online", () => {
-    if (destroyed || document.hidden) return;
-    retryDelayMs = 500;
-    if (!es) connect();
-  });
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
+  watchPage({
+    start() {
+      resize();
+      events.connect();
+      startLoop();
+    },
+    stop() {
       stopLoop();
-      clearEffects();
-      disconnect();
-    } else {
-      retryDelayMs = 500;
-      resize();
-      connect();
-      startLoop();
-    }
-  });
-
-  window.addEventListener("pagehide", (ev) => {
-    if (!ev || !ev.persisted) destroyed = true;
-    stopLoop();
-    if (ev && ev.persisted) {
-      clearEffects();
-    }
-    disconnect();
-  });
-  window.addEventListener("pageshow", (ev) => {
-    if (ev && ev.persisted && !destroyed && !document.hidden) {
-      retryDelayMs = 500;
-      resize();
-      connect();
-      startLoop();
-    }
+      if (!pageClosed) clearEffects();
+      events.disconnect();
+    },
+    online: events.retryNow
   });
 
   if (debugMode) {
@@ -279,7 +223,7 @@
     });
   }
 
-  connect();
+  events.connect();
 })();
 </script>
 </body>
