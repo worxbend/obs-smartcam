@@ -359,6 +359,8 @@ v4l2-ctl -d /dev/video0 -c zoom_absolute=100
 
 ## 🛠 Build From Source
 
+> `main` may describe options that are not released yet (see the [latest release](https://github.com/worxbend/obs-smartcam/releases/latest)). The website is published with each stable release. A build without `-DSMARTCAM_VERSION` reports the next version with `-dev`.
+
 ```bash
 # Ubuntu / Debian build dependencies
 sudo apt-get install build-essential cmake ninja-build pkg-config libturbojpeg0-dev
