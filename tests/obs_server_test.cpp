@@ -1,5 +1,6 @@
 #include "server/obs_server.hpp"
 #include "test_http_helpers.hpp"
+#include "wait_for.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -552,11 +553,9 @@ void test_sse_live_broadcast_eviction_and_stalls() {
             int fd = open_sse("/api/framing/events");
             CHECK(recv_until_double_lf(fd).find("text/event-stream") != std::string::npos);
             sse_fds.push_back(fd);
+            // A client gets its first bytes before it is registered; wait, so that fd 0 is the oldest.
+            CHECK(wait_for([&] { return srv.sse_client_count() == sse_fds.size(); }));
         }
-        for (int i = 0; i < 40 && srv.sse_client_count() < 32; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        CHECK(srv.sse_client_count() == 32);
 
         int fd33 = open_sse("/api/framing/events");
         CHECK(recv_until_double_lf(fd33).find("text/event-stream") != std::string::npos);
