@@ -82,6 +82,20 @@ inline std::string http_request(int port, const std::string& method, const std::
     return raw_http_request(port, req);
 }
 
+// A port that was free a moment ago. Another process may take it before the caller binds it.
+inline int free_port() {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(fd >= 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof(addr);
+    CHECK(::bind(fd, reinterpret_cast<sockaddr*>(&addr), len) == 0);
+    CHECK(::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
+    ::close(fd);
+    return ntohs(addr.sin_port);
+}
+
 inline int start_test_server(ofe::ObsServer& srv, ofe::ServerConfig scfg, int start_port) {
     std::string err;
     for (int i = 0; i < 60; ++i) {
@@ -104,6 +118,7 @@ inline std::string read_file_all(const std::string& path) {
 } // namespace test_http
 
 using test_http::connect_local;
+using test_http::free_port;
 using test_http::http_request;
 using test_http::raw_http_request;
 using test_http::read_file_all;

@@ -2,7 +2,7 @@
 #include "capture/jpeg_encoder.hpp"
 #include "cli_runtime.hpp"
 #include "test_hands.hpp"
-#include "test_macros.hpp"
+#include "test_http_helpers.hpp"
 
 #include <cerrno>
 #include <climits>
@@ -34,6 +34,16 @@ struct RunBinaryOptions {
     std::string trigger_substring{};
 };
 
+// Stands in for the user's home, so that models installed there are never picked up.
+const std::string& empty_home() {
+    static const std::string dir = [] {
+        std::string tmpl = (std::filesystem::temp_directory_path() / "smartcam_home_XXXXXX").string();
+        CHECK(::mkdtemp(tmpl.data()) != nullptr);
+        return tmpl;
+    }();
+    return dir;
+}
+
 CmdResult run_binary(const std::string& bin_path,
                      const std::vector<std::string>& args,
                      const RunBinaryOptions& opts = {}) {
@@ -41,6 +51,7 @@ CmdResult run_binary(const std::string& bin_path,
     int err_pipe[2] = {-1, -1};
     CHECK(::pipe(out_pipe) == 0);
     CHECK(::pipe(err_pipe) == 0);
+    const std::string& home = empty_home();
 
     const pid_t pid = ::fork();
     CHECK(pid >= 0);
@@ -53,6 +64,9 @@ CmdResult run_binary(const std::string& bin_path,
         ::close(err_pipe[0]);
         ::close(err_pipe[1]);
         if (!opts.cwd.empty() && ::chdir(opts.cwd.c_str()) != 0) {
+            _exit(126);
+        }
+        if (::setenv("HOME", home.c_str(), 1) != 0 || ::setenv("XDG_DATA_HOME", home.c_str(), 1) != 0) {
             _exit(126);
         }
 
@@ -1423,15 +1437,15 @@ int main(int argc, char** argv) {
 
     // 10. --replay runs the live pipeline from a file (a single JPEG is a one-picture clip)
     {
-        const std::string port = std::to_string(20000 + ::getpid() % 20000);
         const auto r_replay = run_binary(bin, {"--replay", valid_jpg.string(), "--fps", "100", "--max-frames", "5",
-                                               "--no-emotion", "--no-reactions", "--no-auto-frame", "--port", port});
+                                               "--no-emotion", "--no-reactions", "--no-auto-frame", "--port", std::to_string(free_port())});
         CHECK(r_replay.exit_code == 0);
         CHECK(r_replay.out.find("Replay        : 1 frames") != std::string::npos);
-        const auto r_background = run_binary(bin, {"--replay", valid_jpg.string(), "--fps", "100", "--max-frames", "5", "--quiet", "--remove-background",
-                                                   "--models-dir", SMARTCAM_MODELS_DIR, "--no-emotion", "--no-reactions", "--no-auto-frame", "--port", port});
+        const auto r_background = run_binary(bin, {"--cpu", "--replay", valid_jpg.string(), "--fps", "100", "--max-frames", "5", "--quiet", "--remove-background",
+                                                   "--models-dir", SMARTCAM_MODELS_DIR, "--no-emotion", "--no-reactions", "--no-auto-frame", "--port", std::to_string(free_port())});
         CHECK(r_background.exit_code == 0);
         CHECK(r_background.out.find("camera passthrough") == std::string::npos);
+        CHECK(r_background.out.find("PP-HumanSeg (ncnn CPU") != std::string::npos);
         CHECK(r_background.out.find("Tip:") == std::string::npos);
         const auto r_missing = run_binary(bin, {"--replay", "/nonexistent/clip.mjpeg", "--no-emotion", "--no-reactions", "--no-auto-frame"});
         CHECK(r_missing.exit_code == 1 && r_missing.err.find("Cannot open replay file") != std::string::npos);
@@ -1439,6 +1453,7 @@ int main(int argc, char** argv) {
 
     std::filesystem::remove(valid_jpg, ec);
     std::filesystem::remove_all(empty_models, ec);
+    std::filesystem::remove_all(empty_home(), ec);
 
     std::cout << "All main CLI & orchestration tests passed!\n";
     return 0;
