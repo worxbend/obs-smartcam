@@ -484,6 +484,7 @@ private:
         }
         if (opened) {
             capture_health_.record_reopen_success();
+            if (virtual_cam_) virtual_cam_->set_fps(camera_.fps());
             std::cerr << "\nInfo: reconnected camera " << device_path_ << " (" << camera_.width()
                       << "x" << camera_.height() << " @ " << camera_.fps() << " FPS, "
                       << camera_.pixel_format() << ")\n";

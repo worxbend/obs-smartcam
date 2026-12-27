@@ -143,6 +143,14 @@ public:
         return false;
     }
 
+    void set_fps(int fps) override {
+        v4l2_streamparm parm{};
+        parm.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+        parm.parm.output.timeperframe.numerator = 1;
+        parm.parm.output.timeperframe.denominator = static_cast<uint32_t>(std::max(1, fps));
+        (void)xioctl(fd_, VIDIOC_S_PARM, &parm);
+    }
+
     VideoWriteStatus write(const uint8_t* data, size_t len, std::string& err) override {
         ssize_t n = 0;
         do {
@@ -287,15 +295,10 @@ private:
             return false;
         }
 
-        v4l2_streamparm parm{};
-        parm.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-        parm.parm.output.timeperframe.numerator = 1;
-        parm.parm.output.timeperframe.denominator = static_cast<uint32_t>(std::max(1, fps));
-        (void)xioctl(probe.fd, VIDIOC_S_PARM, &parm); // advisory only
-
         granted = {static_cast<int>(pix.width), static_cast<int>(pix.height), stride};
         label_ = path + " (" + probe.card + ")";
         fd_ = std::exchange(probe.fd, -1);
+        set_fps(fps);
         return true;
     }
 
@@ -444,6 +447,10 @@ void VirtualCamera::write_rgb(const uint8_t* rgb, int width, int height, int64_t
         if (!active() && !try_open(width, height, now_ms)) {
             return;
         }
+        if (const int fps = fps_.load(std::memory_order_relaxed); fps != device_fps_) {
+            device_->set_fps(fps);
+            device_fps_ = fps;
+        }
         if (overlay_ && overlay_->visible(now_ms)) {
             // Draw on a copy: the web feed shares this frame and layers its own browser overlays.
             overlay_rgb_.assign(rgb, rgb + static_cast<size_t>(width) * static_cast<size_t>(height) * 3);
@@ -474,10 +481,12 @@ void VirtualCamera::write_rgb(const uint8_t* rgb, int width, int height, int64_t
 
 bool VirtualCamera::try_open(int width, int height, int64_t now_ms) {
     std::string err;
-    if (!device_->open(width, height, fps_, format_, err)) {
+    const int fps = fps_.load(std::memory_order_relaxed);
+    if (!device_->open(width, height, fps, format_, err)) {
         fail(err, now_ms);
         return false;
     }
+    device_fps_ = fps;
     active_.store(true, std::memory_order_release);
     return true;
 }

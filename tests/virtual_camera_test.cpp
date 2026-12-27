@@ -28,6 +28,8 @@ struct FakeState {
     int force_w = 0;
     int force_h = 0;
     int opens = 0;
+    int open_fps = 0;
+    std::vector<int> fps_changes;
     int writes = 0;
     bool is_open = false;
     std::vector<uint8_t> last;
@@ -36,9 +38,10 @@ struct FakeState {
 class FakeDevice : public VideoOutputDevice {
 public:
     explicit FakeDevice(FakeState& s) : s_(s) {}
-    bool open(int w, int h, int, VideoOutputFormat& granted, std::string& err) override {
+    bool open(int w, int h, int fps, VideoOutputFormat& granted, std::string& err) override {
         std::lock_guard<std::mutex> lk(s_.mu);
         ++s_.opens;
+        s_.open_fps = fps;
         if (s_.throw_on_open) throw std::bad_alloc();
         if (!s_.open_ok) {
             err = "fake open failure";
@@ -49,6 +52,11 @@ public:
         granted.stride = static_cast<size_t>(granted.width) * 2;
         s_.is_open = true;
         return true;
+    }
+    void set_fps(int fps) override {
+        std::lock_guard<std::mutex> lk(s_.mu);
+        CHECK(s_.is_open);
+        s_.fps_changes.push_back(fps);
     }
     VideoWriteStatus write(const uint8_t* data, size_t len, std::string& err) override {
         std::lock_guard<std::mutex> lk(s_.mu);
@@ -180,6 +188,32 @@ void test_recovery() {
     cam.write_rgb(nullptr, 16, 8, now);
     cam.write_rgb(rgb.data(), 0, 8, now);
     CHECK(cam.active());
+}
+
+// A camera may come back from a reconnect with another frame rate.
+void test_frame_rate_follows_the_camera() {
+    const std::vector<uint8_t> rgb(16 * 8 * 3, 255);
+    FakeState st;
+    VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
+    CHECK(cam.start(16, 8, 0) && st.open_fps == 30);
+    cam.set_fps(30);
+    cam.write_rgb(rgb.data(), 16, 8, 33);
+    CHECK(st.fps_changes.empty());
+
+    // Told once, without reopening the device under its viewers.
+    cam.set_fps(15);
+    CHECK(st.fps_changes.empty());
+    cam.write_rgb(rgb.data(), 16, 8, 66);
+    cam.write_rgb(rgb.data(), 16, 8, 99);
+    CHECK(st.fps_changes == std::vector<int>{15} && st.opens == 1 && st.writes == 3);
+
+    // A device that is reopened after a failure gets the current rate from the start.
+    st.write_status = VideoWriteStatus::Failed;
+    cam.write_rgb(rgb.data(), 16, 8, 132);
+    st.write_status = VideoWriteStatus::Ok;
+    cam.set_fps(25);
+    cam.write_rgb(rgb.data(), 16, 8, 1132);
+    CHECK(cam.active() && st.opens == 2 && st.open_fps == 25 && st.fps_changes.size() == 1);
 }
 
 void test_letterbox_when_format_is_pinned() {
@@ -435,6 +469,7 @@ int main() {
     test_color_conversion();
     test_fast_color_paths_are_exact();
     test_recovery();
+    test_frame_rate_follows_the_camera();
     test_letterbox_when_format_is_pinned();
     test_real_device_errors();
     test_names();

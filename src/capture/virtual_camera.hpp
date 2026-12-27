@@ -33,6 +33,8 @@ public:
     virtual ~VideoOutputDevice() = default;
     // `granted` may differ from the request when another app has already pinned the format.
     virtual bool open(int width, int height, int fps, VideoOutputFormat& granted, std::string& err) = 0;
+    // New frame rate for the open device; advisory, so errors are ignored.
+    virtual void set_fps(int fps) = 0;
     virtual VideoWriteStatus write(const uint8_t* data, size_t len, std::string& err) = 0;
     virtual void close() = 0;
     virtual std::string label() const = 0;
@@ -61,7 +63,7 @@ std::unique_ptr<VideoOutputDevice> make_v4l2_output_device(V4l2OutputOptions opt
 
 // Best-effort virtual camera: failures are logged and retried with backoff, never propagated.
 // start() must finish before write_rgb() is first called; write_rgb() is for one thread at a time.
-// wants_frame() and active() are safe from any thread.
+// wants_frame(), active() and set_fps() are safe from any thread.
 class VirtualCamera {
 public:
     static constexpr int64_t kRetryMinMs = 1000;
@@ -80,6 +82,8 @@ public:
     // True while connected with an overlay on screen, i.e. repeating a frame would show new animation.
     bool animating(int64_t now_ms) const;
     void write_rgb(const uint8_t* rgb, int width, int height, int64_t now_ms);
+    // The input's frame rate changed; the device is told with the next frame.
+    void set_fps(int fps) { fps_.store(fps, std::memory_order_relaxed); }
 
     bool active() const { return active_.load(std::memory_order_acquire); }
     // Not synchronized with write_rgb(); call before the video worker starts.
@@ -91,7 +95,8 @@ private:
     void render(const uint8_t* rgb, int width, int height);
 
     std::unique_ptr<VideoOutputDevice> device_;
-    int fps_ = 30;
+    std::atomic<int> fps_;
+    int device_fps_ = 0; // last one given to the device
     OverlayRenderer* overlay_ = nullptr;
     VideoOutputFormat format_{};
     std::vector<uint8_t> overlay_rgb_;
