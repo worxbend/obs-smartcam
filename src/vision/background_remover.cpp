@@ -124,38 +124,32 @@ struct BackgroundRemover::Rvm {
         return m;
     }
 
-    bool infer(const ncnn::Mat& in, ncnn::Mat& alpha) {
 #if NCNN_VULKAN
-        if (net.opt.use_vulkan_compute && net.vulkan_device() != nullptr) {
-            if (!allocs) allocs = std::make_unique<VkAllocatorsGuard>(net.vulkan_device());
-            if (!allocs->blob || !allocs->staging) return false;
-            ncnn::Extractor ex = net.create_extractor();
-            ex.set_blob_vkallocator(allocs->blob);
-            ex.set_workspace_vkallocator(allocs->blob);
-            ex.set_staging_vkallocator(allocs->staging);
-            if (ex.input("in0", in) != 0) return false;
-            for (size_t i = 0; i < kStates; ++i) { // the states never leave the GPU
-                if ((remembers ? ex.input(kStateIn[i], gpu_states[i]) : ex.input(kStateIn[i], blank(i))) != 0) return false;
-            }
-            ncnn::VkCompute cmd(net.vulkan_device());
-            ncnn::VkMat gpu_alpha;
-            std::array<ncnn::VkMat, kStates> next;
-            if (ex.extract("out1", gpu_alpha, cmd) != 0) return false;
-            for (size_t i = 0; i < kStates; ++i) {
-                if (ex.extract(kStateOut[i], next[i], cmd) != 0 || next[i].empty()) return false;
-            }
-            ncnn::Option opt = net.opt;
-            opt.blob_vkallocator = allocs->blob;
-            opt.workspace_vkallocator = allocs->blob;
-            opt.staging_vkallocator = allocs->staging;
-            opt.use_packing_layout = false;
-            cmd.record_download(gpu_alpha, alpha, opt);
-            if (cmd.submit_and_wait() != 0) return false;
-            gpu_states = next;
-            remembers = true;
-            return true;
+    bool infer_on_gpu(const ncnn::Mat& in, ncnn::Mat& alpha) {
+        if (!allocs) allocs = std::make_unique<VkAllocatorsGuard>(net.vulkan_device());
+        if (!allocs->blob || !allocs->staging) return false;
+        ncnn::Extractor ex = net.create_extractor();
+        allocs->use_for(ex);
+        if (ex.input("in0", in) != 0) return false;
+        for (size_t i = 0; i < kStates; ++i) { // the states never leave the GPU
+            if ((remembers ? ex.input(kStateIn[i], gpu_states[i]) : ex.input(kStateIn[i], blank(i))) != 0) return false;
         }
+        ncnn::VkCompute cmd(net.vulkan_device());
+        ncnn::VkMat gpu_alpha;
+        std::array<ncnn::VkMat, kStates> next;
+        if (ex.extract("out1", gpu_alpha, cmd) != 0) return false;
+        for (size_t i = 0; i < kStates; ++i) {
+            if (ex.extract(kStateOut[i], next[i], cmd) != 0 || next[i].empty()) return false;
+        }
+        cmd.record_download(gpu_alpha, alpha, allocs->download_option(net));
+        if (cmd.submit_and_wait() != 0) return false;
+        gpu_states = next;
+        remembers = true;
+        return true;
+    }
 #endif
+
+    bool infer_on_cpu(const ncnn::Mat& in, ncnn::Mat& alpha) {
         ncnn::Extractor ex = net.create_extractor();
         if (ex.input("in0", in) != 0) return false;
         for (size_t i = 0; i < kStates; ++i) {
@@ -169,6 +163,13 @@ struct BackgroundRemover::Rvm {
         cpu_states = next;
         remembers = true;
         return true;
+    }
+
+    bool infer(const ncnn::Mat& in, ncnn::Mat& alpha) {
+#if NCNN_VULKAN
+        if (net.opt.use_vulkan_compute && net.vulkan_device() != nullptr) return infer_on_gpu(in, alpha);
+#endif
+        return infer_on_cpu(in, alpha);
     }
 
     bool run(const uint8_t* rgb, int w, int h, PersonMask& mask) {

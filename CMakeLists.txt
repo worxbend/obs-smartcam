@@ -219,6 +219,7 @@ add_library(obs_smartcam_vision STATIC
     src/vision/emotion.cpp
     src/vision/background_remover.cpp
     src/vision/frame_sharpener.cpp
+    src/vision/ncnn_loader.cpp
 )
 target_include_directories(obs_smartcam_vision PUBLIC src)
 target_link_libraries(obs_smartcam_vision PUBLIC obs_smartcam_core ncnn Threads::Threads)
