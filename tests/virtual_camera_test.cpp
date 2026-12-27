@@ -11,6 +11,7 @@
 #include <mutex>
 #include <new>
 #include <random>
+#include <stdexcept>
 #include <thread>
 
 using namespace ofe;
@@ -371,6 +372,63 @@ void test_worker_filter_reaches_the_output() {
     server.stop();
 }
 
+// A filter that fails (say, the background remover) must not end the worker, and the unfiltered picture
+// must reach neither the virtual camera nor the web.
+void test_worker_drops_the_frame_when_the_filter_throws() {
+    const auto wait_for = [](auto&& pred) {
+        for (int i = 0; i < 300 && !pred(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return pred();
+    };
+    const auto raw = shared_frame(std::vector<uint8_t>(64 * 48 * 3, 0), 64, 48); // black; filtered is white
+    const CropRect crop{0, 0, 64, 48};
+    // Without a virtual camera every frame is encoded for the web, watched or not.
+    for (const bool with_cam : {true, false}) {
+        ObsServer server;
+        const int port = start_test_server(server, ServerConfig{}, 18990);
+        FakeState st;
+        VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
+        CHECK(cam.start(64, 48, 0));
+        std::atomic<bool> fail{true};
+        AsyncVideoWorker worker;
+        worker.set_filter([&](const uint8_t*, int w, int h, uint8_t* dst) {
+            if (fail) throw std::runtime_error("test filter failure");
+            std::fill_n(dst, w * h * 3, uint8_t{255});
+        });
+        CHECK(worker.start(&server, 64, 48, 85, with_cam ? &cam : nullptr));
+        const auto writes = [&] {
+            std::lock_guard<std::mutex> lk(st.mu);
+            return st.writes;
+        };
+
+        worker.submit(raw, crop);
+        CHECK(wait_for([&] { return worker.encode_error_count() == 1; }));
+        CHECK(http_request(port, "GET", "/snapshot.jpg").find("200 OK") == std::string::npos);
+        CHECK(writes() == 0);
+
+        fail = false;
+        worker.submit(raw, crop);
+        if (with_cam) {
+            CHECK(wait_for([&] { return writes() == 1; }));
+            std::lock_guard<std::mutex> lk(st.mu);
+            CHECK(near(st.last[0], 235));
+        } else {
+            const std::string resp = http_request(port, "GET", "/snapshot.jpg");
+            const size_t body = resp.find("\r\n\r\n");
+            CHECK(resp.find("200 OK") != std::string::npos && body != std::string::npos);
+            FrameRGB shown;
+            std::string err;
+            CHECK(decode_mjpeg_frame(nullptr, reinterpret_cast<const uint8_t*>(resp.data()) + body + 4,
+                                     resp.size() - body - 4, 64, 48, shown, err));
+            CHECK(shown.data[0] > 250);
+        }
+        CHECK(worker.encode_error_count() == 1);
+        worker.stop();
+        server.stop();
+    }
+}
+
 } // namespace
 
 int main() {
@@ -384,6 +442,7 @@ int main() {
     test_worker_feeds_virtual_camera_and_web();
     test_worker_animates_between_camera_frames();
     test_worker_filter_reaches_the_output();
+    test_worker_drops_the_frame_when_the_filter_throws();
     std::cout << "All virtual camera tests passed!\n";
     return 0;
 }

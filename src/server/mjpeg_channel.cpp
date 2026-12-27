@@ -7,7 +7,6 @@
 #include <exception>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <new>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -282,7 +281,8 @@ void MjpegChannel::client_loop(Client* client) {
             };
             if (!send_iov_all_until(client->fd.get(), iov, 3, frame_ctx)) break;
         }
-    } catch (const std::bad_alloc&) {
+    } catch (const std::exception& e) {
+        log_first_request_error(e);
     }
 }
 

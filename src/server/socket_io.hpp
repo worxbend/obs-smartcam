@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <string_view>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -70,5 +71,8 @@ bool send_all_cancellable(int fd, std::string_view payload,
                           std::chrono::milliseconds timeout = kSocketSendTimeout);
 void graceful_close_http_socket(int fd, const std::atomic<bool>& running);
 bool peer_disconnected(int fd);
+// For exceptions that end a request but must not end the process. Logs only the first one, so that
+// clients cannot flood the log.
+void log_first_request_error(const std::exception& e) noexcept;
 
 } // namespace ofe

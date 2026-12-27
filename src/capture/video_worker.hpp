@@ -14,10 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <new>
 #include <optional>
 #include <pthread.h>
 #include <string>
@@ -134,7 +134,7 @@ private:
         const auto now = std::chrono::steady_clock::now();
         if (last_err_log_ && now - *last_err_log_ < kErrLogInterval) return;
         last_err_log_ = now;
-        std::fprintf(stderr, "AsyncVideoWorker: JPEG encode failed (#%llu): %s\n",
+        std::fprintf(stderr, "AsyncVideoWorker: video frame failed (#%llu): %s\n",
                      static_cast<unsigned long long>(errs), detail);
     }
 
@@ -204,8 +204,8 @@ private:
                 } else {
                     record_encode_error(jerr.c_str());
                 }
-            } catch (const std::bad_alloc&) {
-                record_encode_error("out of memory while framing or encoding video frame");
+            } catch (const std::exception& e) {
+                record_encode_error(e.what());
             }
         }
     }

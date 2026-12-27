@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <limits>
 #include <poll.h>
 #include <sys/socket.h>
@@ -196,6 +197,12 @@ bool peer_disconnected(int fd) {
         if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return true;
     }
     return false;
+}
+
+void log_first_request_error(const std::exception& e) noexcept {
+    static std::atomic_flag logged;
+    if (logged.test_and_set(std::memory_order_relaxed)) return;
+    std::fprintf(stderr, "\nWarning: HTTP server error: %s (further ones are not shown)\n", e.what());
 }
 
 } // namespace ofe

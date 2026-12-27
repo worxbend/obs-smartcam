@@ -328,13 +328,15 @@ void ObsServer::accept_loop() {
     auto prune_sse = [](SseChannel& ch) {
         try {
             ch.prune_disconnected();
-        } catch (const std::bad_alloc&) {
+        } catch (const std::exception& e) {
+            log_first_request_error(e);
         }
     };
     auto run_maintenance = [&]() {
         try {
             mjpeg_.reap_finished();
-        } catch (const std::bad_alloc&) {
+        } catch (const std::exception& e) {
+            log_first_request_error(e);
         }
         prune_sse(emotion_sse_);
         prune_sse(framing_sse_);
@@ -408,7 +410,8 @@ void ObsServer::accept_loop() {
                 http_client_queue_.push_back(std::move(accepted_fd));
                 queued = true;
             }
-        } catch (const std::bad_alloc&) {
+        } catch (const std::exception& e) {
+            log_first_request_error(e);
         }
         if (queued) {
             http_queue_cv_.notify_one();
@@ -436,7 +439,8 @@ void ObsServer::http_worker_loop() {
 
         try {
             handle_client(std::move(client_fd));
-        } catch (const std::bad_alloc&) {
+        } catch (const std::exception& e) {
+            log_first_request_error(e);
         }
     }
 }
