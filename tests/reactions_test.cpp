@@ -1712,11 +1712,11 @@ void test_missed_detections_with_hand_skip() {
 
     // One stall of the camera does not stretch the tolerance.
     ReactionTrigger stalled(cfg);
-    for (const int64_t t : {0, 300, 600}) stalled.update({}, 1280, 720, t);
-    stalled.update({thumb}, 1280, 720, 3000);
-    stalled.update({}, 1280, 720, 3300);
-    stalled.update({}, 1280, 720, 3600);
-    CHECK(stalled.update({thumb}, 1280, 720, 3900).hold_progress == 0.0f);
+    for (const int64_t t : {0, 300}) stalled.update({}, 1280, 720, t);
+    stalled.update({thumb}, 1280, 720, 600);
+    CHECK(stalled.update({}, 1280, 720, 900).candidate_id == "thumbs_up");
+    CHECK(stalled.update({}, 1280, 720, 3300).candidate_id == "none"); // after 2400 ms without a detection
+    CHECK(stalled.update({thumb}, 1280, 720, 3600).trigger_id == 0);
 
     // Looking at every frame keeps the fixed tolerance.
     cfg.sparse_detections = false;
