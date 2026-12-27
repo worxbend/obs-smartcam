@@ -175,7 +175,7 @@ void test_http_reactions_page_and_trigger_endpoint() {
     ObsServer server;
     ServerConfig scfg;
     scfg.reactions_enabled = true;
-    const int port = start_test_server(server, scfg, 18890);
+    const int port = start_test_server(server, scfg);
 
     const std::string page = http_request(port, "GET", "/reactions");
     CHECK(page.find("200 OK") != std::string::npos);

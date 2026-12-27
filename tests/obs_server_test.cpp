@@ -25,30 +25,6 @@ namespace {
 
 using namespace ofe;
 
-std::string recv_until_double_lf(int fd) {
-    std::string out;
-    char buf[2048];
-    for (int i = 0; i < 16 && out.find("\n\n") == std::string::npos; ++i) {
-        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        out.append(buf, static_cast<size_t>(n));
-    }
-    return out;
-}
-
-size_t count_open_fds() {
-    DIR* dp = ::opendir("/proc/self/fd");
-    CHECK(dp != nullptr);
-    size_t count = 0;
-    while (dirent* ent = ::readdir(dp)) {
-        if (std::strcmp(ent->d_name, ".") != 0 && std::strcmp(ent->d_name, "..") != 0) {
-            ++count;
-        }
-    }
-    ::closedir(dp);
-    return count;
-}
-
 void test_start_validation() {
     ObsServer srv;
     ServerConfig bad{};
@@ -79,7 +55,7 @@ void test_http_framing_methods_security_and_snapshot() {
     scfg.camera_enabled = true;
     scfg.auto_frame_enabled = true;
     scfg.reactions_enabled = true;
-    const int port = start_test_server(srv, scfg, 19100);
+    const int port = start_test_server(srv, scfg);
     CHECK(srv.base_url() == "http://127.0.0.1:" + std::to_string(port) + "/");
 
     // Split-packet request across multiple TCP writes
@@ -505,7 +481,7 @@ void test_http_framing_methods_security_and_snapshot() {
 void test_sse_live_broadcast_eviction_and_stalls() {
     ObsServer srv;
     ServerConfig scfg;
-    const int port = start_test_server(srv, scfg, 19150);
+    const int port = start_test_server(srv, scfg);
 
     auto open_sse = [&](const std::string& path) -> int {
         int fd = connect_local(port);
@@ -650,7 +626,7 @@ void test_mjpeg_live_cap_reaping_and_restart_stress() {
     ObsServer srv;
     ServerConfig scfg;
     scfg.camera_enabled = true;
-    const int port = start_test_server(srv, scfg, 19200);
+    const int port = start_test_server(srv, scfg);
 
     std::vector<int> clients;
     const std::string vreq = "GET /video HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
@@ -738,7 +714,7 @@ void test_mjpeg_live_cap_reaping_and_restart_stress() {
 
     // Rapid start/stop cycles (verifies clean FD close ordering and jpeg_seq_ reset)
     for (int iter = 0; iter < 10; ++iter) {
-        const int p = start_test_server(srv, scfg, 19250 + iter);
+        const int p = start_test_server(srv, scfg);
         int fd = connect_local(p);
         CHECK(fd >= 0);
         CHECK(::send(fd, vreq.data(), vreq.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(vreq.size()));
@@ -754,7 +730,7 @@ void test_mjpeg_live_cap_reaping_and_restart_stress() {
 void test_slow_viewer_gets_recent_frames() {
     ObsServer srv;
     ServerConfig scfg;
-    const int port = start_test_server(srv, scfg, 20340);
+    const int port = start_test_server(srv, scfg);
 
     ScopedFd viewer(connect_local(port));
     CHECK(viewer.valid());
@@ -813,7 +789,7 @@ void test_out_svg_live_integration() {
         ServerConfig scfg;
         scfg.emotion_enabled = true;
         scfg.out_svg_path = out_svg;
-        (void)start_test_server(srv, scfg, 19300);
+        (void)start_test_server(srv, scfg);
 
         CHECK(read_file_all(victim) == "UNTOUCHED");
 
@@ -833,7 +809,7 @@ void test_out_svg_live_integration() {
 
         CHECK(::unlink(out_svg.c_str()) == 0);
         srv.stop();
-        (void)start_test_server(srv, scfg, 19310);
+        (void)start_test_server(srv, scfg);
         CHECK(::lstat(out_svg.c_str(), &st) == 0 && S_ISREG(st.st_mode));
 
         EmotionState happy{};
@@ -864,7 +840,7 @@ void test_out_svg_live_integration() {
         ServerConfig scfg;
         scfg.emotion_enabled = true;
         scfg.out_svg_path = out_svg;
-        (void)start_test_server(srv, scfg, 19315);
+        (void)start_test_server(srv, scfg);
         CHECK(!std::filesystem::exists(out_svg));
 
         EmotionState happy{};
@@ -917,7 +893,7 @@ void test_out_svg_live_integration() {
         ServerConfig scfg;
         scfg.emotion_enabled = true;
         scfg.out_svg_path = existing_dir;
-        (void)start_test_server(srv, scfg, 19320);
+        (void)start_test_server(srv, scfg);
 
         EmotionState happy{};
         happy.enabled = true;
@@ -951,7 +927,7 @@ void test_host_csrf_graceful_teardown_and_resync() {
     scfg.camera_enabled = true;
     scfg.auto_frame_enabled = true;
     scfg.reactions_enabled = true;
-    const int port = start_test_server(srv, scfg, 19350);
+    const int port = start_test_server(srv, scfg);
 
     // Missing Host on HTTP/1.1 -> 400; missing Host on HTTP/1.0 -> 200
     CHECK(raw_http_request(port, "GET /health HTTP/1.1\r\nConnection: close\r\n\r\n")
@@ -1187,7 +1163,7 @@ void test_wildcard_lan_and_disabled_feature_conflicts() {
     lan_cfg.emotion_enabled = true;
     lan_cfg.camera_enabled = true;
     lan_cfg.reactions_enabled = true;
-    const int lan_port = start_test_server(lan_srv, lan_cfg, 19410);
+    const int lan_port = start_test_server(lan_srv, lan_cfg);
 
     const std::string lan_host = "192.168.1.50:" + std::to_string(lan_port);
     CHECK(raw_http_request(lan_port, "GET /health HTTP/1.1\r\nHost: " + lan_host + "\r\nConnection: close\r\n\r\n")
@@ -1219,7 +1195,7 @@ void test_wildcard_lan_and_disabled_feature_conflicts() {
     dis_cfg.camera_enabled = false;
     dis_cfg.auto_frame_enabled = false;
     dis_cfg.reactions_enabled = false;
-    const int dis_port = start_test_server(dis_srv, dis_cfg, 19460);
+    const int dis_port = start_test_server(dis_srv, dis_cfg);
 
     const std::string r_react = http_request(dis_port, "POST", "/api/reactions/trigger?name=hearts");
     CHECK(r_react.find("409 Conflict") != std::string::npos);
@@ -1253,7 +1229,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
         ObsServer srv;
         ServerConfig scfg;
         scfg.camera_enabled = true;
-        const int port = start_test_server(srv, scfg, 19510);
+        const int port = start_test_server(srv, scfg);
 
         const std::vector<uint8_t> shared_jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x42, 0x43, 0xFF, 0xD9};
         const std::string expected_body(reinterpret_cast<const char*>(shared_jpg.data()), shared_jpg.size());
@@ -1285,7 +1261,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
 
         srv.stop();
         srv.publish_video(shared_jpg);
-        const int port2 = start_test_server(srv, scfg, 19530);
+        const int port2 = start_test_server(srv, scfg);
         CHECK(http_request(port2, "GET", "/snapshot.jpg").find("503 Service Unavailable") != std::string::npos);
         srv.stop();
     }
@@ -1295,7 +1271,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
     {
         ObsServer srv;
         ServerConfig scfg;
-        const int port = start_test_server(srv, scfg, 19560);
+        const int port = start_test_server(srv, scfg);
 
         auto open_sse = [&](const std::string& path) -> int {
             int fd = connect_local(port);
@@ -1450,7 +1426,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
     {
         ObsServer srv;
         ServerConfig scfg;
-        const int port = start_test_server(srv, scfg, 19610);
+        const int port = start_test_server(srv, scfg);
 
         constexpr int kTotalIdle = 48; // exceeds 8 workers + 32 queue = 40
         std::vector<int> idle_fds;
@@ -1503,7 +1479,7 @@ void test_snapshot_concurrency_sse_delta_and_route_edge_cases() {
         scfg.emotion_enabled = true;
         scfg.camera_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 19660);
+        const int port = start_test_server(srv, scfg);
 
         const std::string opt_star = raw_http_request(
             port, "OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:8787\r\nConnection: close\r\n\r\n");
@@ -1579,7 +1555,7 @@ void test_snapshot_freshness_bind_atomicity_and_cors_corp() {
         ObsServer srv;
         ServerConfig scfg;
         scfg.camera_enabled = true;
-        const int port = start_test_server(srv, scfg, 19710);
+        const int port = start_test_server(srv, scfg);
 
         int vfd = connect_local(port);
         CHECK(vfd >= 0);
@@ -1630,7 +1606,7 @@ void test_snapshot_freshness_bind_atomicity_and_cors_corp() {
 
         ObsServer blocker;
         ServerConfig bcfg;
-        const int busy_port = start_test_server(blocker, bcfg, 19750);
+        const int busy_port = start_test_server(blocker, bcfg);
 
         ObsServer srv;
         const std::string orig_url = srv.base_url();
@@ -1669,7 +1645,7 @@ void test_snapshot_freshness_bind_atomicity_and_cors_corp() {
         ServerConfig live_cfg{};
         live_cfg.emotion_enabled = true;
         live_cfg.out_svg_path = live_svg;
-        const int live_port = start_test_server(srv, live_cfg, 19770);
+        const int live_port = start_test_server(srv, live_cfg);
         CHECK(std::filesystem::exists(live_svg));
         CHECK(!srv.start(bad_port, err));
         CHECK(http_request(live_port, "GET", "/health").find("200 OK") != std::string::npos);
@@ -1695,7 +1671,7 @@ void test_snapshot_freshness_bind_atomicity_and_cors_corp() {
         scfg.emotion_enabled = true;
         scfg.camera_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 19810);
+        const int port = start_test_server(srv, scfg);
 
         const std::string spoof_hdr = "Origin: http://localhost:8787\r\nSec-Fetch-Site: cross-site\r\n";
         for (const char* get_path : {"/video", "/snapshot.jpg", "/api/emotion/events", "/api/emotion/state"}) {
@@ -1779,7 +1755,7 @@ void test_snapshot_freshness_bind_atomicity_and_cors_corp() {
         dcfg.emotion_enabled = false;
         dcfg.camera_enabled = false;
         dcfg.reactions_enabled = false;
-        const int dis_port = start_test_server(dis_srv, dcfg, 19840);
+        const int dis_port = start_test_server(dis_srv, dcfg);
         for (const char* post_path : {"/api/calibrate", "/api/calibrate/reset",
                                       "/api/framing/reset", "/api/reactions/trigger?name=hearts"}) {
             const std::string r409 = http_request(dis_port, "POST", post_path);
@@ -1798,7 +1774,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
         scfg.emotion_enabled = true;
         scfg.camera_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 19860);
+        const int port = start_test_server(srv, scfg);
 
         auto check_bodyless_head = [](const std::string& resp, const char* expected_status) {
             CHECK(resp.find(expected_status) != std::string::npos);
@@ -1828,7 +1804,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
         ServerConfig ncfg;
         ncfg.camera_enabled = false;
         ncfg.emotion_enabled = true;
-        const int nocam_port = start_test_server(nocam_srv, ncfg, 19880);
+        const int nocam_port = start_test_server(nocam_srv, ncfg);
         check_bodyless_head(http_request(nocam_port, "HEAD", "/snapshot.jpg"), "503 Service Unavailable");
         nocam_srv.stop();
     }
@@ -1841,7 +1817,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
         scfg.camera_enabled = true;
         scfg.auto_frame_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 19900);
+        const int port = start_test_server(srv, scfg);
 
         struct HtmlAlias {
             const char* path;
@@ -1932,7 +1908,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
 
         ObsServer blocker;
         ServerConfig bcfg;
-        const int occupied_port = start_test_server(blocker, bcfg, 19930);
+        const int occupied_port = start_test_server(blocker, bcfg);
 
         ObsServer srv;
         ServerConfig ecfg;
@@ -1960,7 +1936,7 @@ void test_head_errors_route_aliases_eaddrinuse_and_stress() {
         scfg.camera_enabled = true;
         scfg.auto_frame_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 19960);
+        const int port = start_test_server(srv, scfg);
 
         std::atomic<bool> stop_stress{false};
         const std::vector<uint8_t> frame_jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x33, 0x44, 0xFF, 0xD9};
@@ -2076,7 +2052,7 @@ void test_cross_site_acao_rebind_and_header_timeouts() {
         scfg.camera_enabled = true;
         scfg.auto_frame_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 19980);
+        const int port = start_test_server(srv, scfg);
 
         const std::string xsite_hdr = "Origin: http://localhost:8787\r\nSec-Fetch-Site: cross-site\r\n";
         const std::string same_hdr = "Origin: http://localhost:8787\r\nSec-Fetch-Site: same-origin\r\n";
@@ -2137,13 +2113,13 @@ void test_cross_site_acao_rebind_and_header_timeouts() {
 
         ObsServer blocker;
         ServerConfig bcfg;
-        const int busy_port = start_test_server(blocker, bcfg, 20010);
+        const int busy_port = start_test_server(blocker, bcfg);
 
         ObsServer srv;
         ServerConfig live_cfg;
         live_cfg.emotion_enabled = true;
         live_cfg.out_svg_path = live_svg;
-        const int live_port = start_test_server(srv, live_cfg, busy_port + 2);
+        const int live_port = start_test_server(srv, live_cfg);
         CHECK(std::filesystem::exists(live_svg));
         CHECK(http_request(live_port, "GET", "/health").find("200 OK") != std::string::npos);
 
@@ -2158,7 +2134,7 @@ void test_cross_site_acao_rebind_and_header_timeouts() {
         CHECK(http_request(live_port, "GET", "/health").find("200 OK") != std::string::npos);
 
         ServerConfig new_cfg = live_cfg;
-        const int new_port = start_test_server(srv, new_cfg, live_port + 2);
+        const int new_port = start_test_server(srv, new_cfg);
         CHECK(new_port != live_port);
         CHECK(http_request(new_port, "GET", "/health").find("200 OK") != std::string::npos);
 
@@ -2176,7 +2152,7 @@ void test_cross_site_acao_rebind_and_header_timeouts() {
     {
         ObsServer srv;
         ServerConfig scfg;
-        const int port = start_test_server(srv, scfg, 20040);
+        const int port = start_test_server(srv, scfg);
 
         auto check_zero_body_head = [](const std::string& resp, const char* expected_status) {
             CHECK(resp.find(expected_status) != std::string::npos);
@@ -2250,7 +2226,7 @@ void test_wildcard_rebind_slow_loris_and_publisher_guards() {
         cfg.emotion_enabled = true;
         cfg.camera_enabled = true;
         cfg.reactions_enabled = true;
-        const int port = start_test_server(srv, cfg, 20100);
+        const int port = start_test_server(srv, cfg);
         CHECK(srv.base_url() == "http://127.0.0.1:" + std::to_string(port) + "/");
         CHECK(http_request(port, "GET", "/health").find("200 OK") != std::string::npos);
 
@@ -2289,7 +2265,7 @@ void test_wildcard_rebind_slow_loris_and_publisher_guards() {
     {
         ObsServer srv;
         ServerConfig scfg;
-        const int port = start_test_server(srv, scfg, 20140);
+        const int port = start_test_server(srv, scfg);
 
         int slow_fd = connect_local(port, 4);
         CHECK(slow_fd >= 0);
@@ -2333,7 +2309,7 @@ void test_wildcard_rebind_slow_loris_and_publisher_guards() {
         scfg.emotion_enabled = true;
         scfg.camera_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 20180);
+        const int port = start_test_server(srv, scfg);
 
         const std::string bad_origin = "Origin: http://192.168.1.50:" + std::to_string(port) + "\r\n";
 
@@ -2369,7 +2345,7 @@ void test_wildcard_rebind_slow_loris_and_publisher_guards() {
         scfg.emotion_enabled = true;
         scfg.camera_enabled = true;
         scfg.reactions_enabled = true;
-        const int port = start_test_server(srv, scfg, 20220);
+        const int port = start_test_server(srv, scfg);
 
         for (const char* post_path : {"/api/calibrate", "/api/calibrate/reset",
                                       "/api/framing/reset", "/api/reactions/trigger?name=hearts"}) {
@@ -2402,7 +2378,7 @@ void test_wildcard_rebind_slow_loris_and_publisher_guards() {
         scfg.emotion_enabled = false;
         scfg.reactions_enabled = false;
         scfg.out_svg_path = out_svg;
-        const int port = start_test_server(srv, scfg, 20260);
+        const int port = start_test_server(srv, scfg);
 
         EmotionState emo{};
         emo.enabled = true;
@@ -2458,7 +2434,7 @@ void test_burst_saturation_and_stop_drain() {
     scfg.emotion_enabled = true;
     scfg.camera_enabled = true;
     scfg.reactions_enabled = true;
-    const int port = start_test_server(srv, scfg, 20300);
+    const int port = start_test_server(srv, scfg);
 
     constexpr size_t kPinWorkers = 8;
     constexpr size_t kBurstClients = 48; // 8 pinned + 48 burst = 56 > 40 (8 workers + 32 queue)

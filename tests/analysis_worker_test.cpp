@@ -2,6 +2,7 @@
 #include "capture/frame_pool.hpp"
 #include "shared_frame.hpp"
 #include "test_macros.hpp"
+#include "wait_for.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -10,16 +11,6 @@
 using namespace ofe;
 
 namespace {
-
-template <typename Pred>
-bool wait_for(Pred pred) {
-    // Evaluated once per attempt: some predicates consume the result.
-    for (int i = 0; i < 500; ++i) {
-        if (pred()) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(4));
-    }
-    return false;
-}
 
 std::shared_ptr<const FrameRGB> make_frame(uint8_t v) {
     return shared_frame(std::vector<uint8_t>(48, v), 4, 4);

@@ -625,7 +625,7 @@ int main() {
         scfg.camera_enabled = true;
         scfg.emotion_enabled = false;
         scfg.reactions_enabled = false;
-        const int port = start_test_server(server, scfg, 18910);
+        const int port = start_test_server(server, scfg);
 
         AsyncVideoWorker worker;
         // Invalid start parameters rejected (including > kMaxFrameDim = 8192)

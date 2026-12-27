@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <dirent.h>
 #include <fstream>
 #include <iostream>
 #include <netinet/in.h>
@@ -96,16 +98,40 @@ inline int free_port() {
     return ntohs(addr.sin_port);
 }
 
-inline int start_test_server(ofe::ObsServer& srv, ofe::ServerConfig scfg, int start_port) {
+inline int start_test_server(ofe::ObsServer& srv, ofe::ServerConfig scfg) {
     std::string err;
     for (int i = 0; i < 60; ++i) {
-        scfg.port = start_port + i;
+        scfg.port = free_port();
         if (srv.start(scfg, err)) {
             return scfg.port;
         }
     }
     std::cerr << "Failed to bind test server: " << err << "\n";
     std::exit(1);
+}
+
+inline std::string recv_until_double_lf(int fd) {
+    std::string out;
+    char buf[2048];
+    for (int i = 0; i < 16 && out.find("\n\n") == std::string::npos; ++i) {
+        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        out.append(buf, static_cast<size_t>(n));
+    }
+    return out;
+}
+
+inline size_t count_open_fds() {
+    DIR* dp = ::opendir("/proc/self/fd");
+    CHECK(dp != nullptr);
+    size_t count = 0;
+    while (dirent* ent = ::readdir(dp)) {
+        if (std::strcmp(ent->d_name, ".") != 0 && std::strcmp(ent->d_name, "..") != 0) {
+            ++count;
+        }
+    }
+    ::closedir(dp);
+    return count;
 }
 
 inline std::string read_file_all(const std::string& path) {
@@ -118,8 +144,10 @@ inline std::string read_file_all(const std::string& path) {
 } // namespace test_http
 
 using test_http::connect_local;
+using test_http::count_open_fds;
 using test_http::free_port;
 using test_http::http_request;
 using test_http::raw_http_request;
 using test_http::read_file_all;
+using test_http::recv_until_double_lf;
 using test_http::start_test_server;

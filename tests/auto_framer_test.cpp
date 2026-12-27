@@ -265,7 +265,7 @@ void test_obs_server_module_decoupling(const FramingResult& r0, const std::vecto
         scfg.emotion_enabled = true;
         scfg.camera_enabled = true;
         scfg.auto_frame_enabled = true;
-        const int port = start_test_server(server, scfg, 18791);
+        const int port = start_test_server(server, scfg);
 
         server.publish_framing(r0.state);
         EmotionState emo;
@@ -353,7 +353,7 @@ void test_obs_server_module_decoupling(const FramingResult& r0, const std::vecto
         scfg.emotion_enabled = false;
         scfg.camera_enabled = true;
         scfg.auto_frame_enabled = true;
-        const int port = start_test_server(server, scfg, 18820);
+        const int port = start_test_server(server, scfg);
 
         const std::string status = http_request(port, "GET", "/api/status");
         CHECK(status.find("\"emotion\":false") != std::string::npos);
@@ -375,7 +375,7 @@ void test_obs_server_module_decoupling(const FramingResult& r0, const std::vecto
         scfg.emotion_enabled = true;
         scfg.camera_enabled = false;
         scfg.auto_frame_enabled = false;
-        const int port = start_test_server(server, scfg, 18845);
+        const int port = start_test_server(server, scfg);
 
         CHECK(http_request(port, "GET", "/video").find("503 Service Unavailable") != std::string::npos);
         CHECK(http_request(port, "GET", "/snapshot.jpg").find("503 Service Unavailable") != std::string::npos);
@@ -773,7 +773,7 @@ void test_async_video_worker_and_jpeg_edges() {
         scfg.camera_enabled = true;
         scfg.emotion_enabled = false;
         scfg.reactions_enabled = false;
-        const int port = start_test_server(srv, scfg, 18865);
+        const int port = start_test_server(srv, scfg);
 
         AsyncVideoWorker worker;
         CHECK(!worker.start(nullptr, 64, 48, 85));

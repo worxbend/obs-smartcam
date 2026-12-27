@@ -9,6 +9,7 @@
 #include "server/web/emotion_page.hpp"
 #include "server/web/mask_page.hpp"
 #include "server/web/reactions_page.hpp"
+#include "test_http_helpers.hpp"
 #include "test_macros.hpp"
 
 #include <algorithm>
@@ -17,7 +18,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
@@ -25,7 +25,6 @@
 #include <iostream>
 #include <optional>
 #include <poll.h>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/eventfd.h>
@@ -40,24 +39,6 @@ namespace {
 
 using namespace ofe;
 
-std::string read_file_all(const std::string& path) {
-    std::ifstream ifs(path, std::ios::binary);
-    std::ostringstream oss;
-    oss << ifs.rdbuf();
-    return oss.str();
-}
-
-std::string recv_until_double_lf(int fd) {
-    std::string out;
-    char buf[2048];
-    for (int i = 0; i < 16 && out.find("\n\n") == std::string::npos; ++i) {
-        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        out.append(buf, static_cast<size_t>(n));
-    }
-    return out;
-}
-
 bool has_svg_staging_files(const std::string& dir) {
     DIR* dp = ::opendir(dir.c_str());
     CHECK(dp != nullptr);
@@ -71,19 +52,6 @@ bool has_svg_staging_files(const std::string& dir) {
     }
     ::closedir(dp);
     return found;
-}
-
-size_t count_open_fds() {
-    DIR* dp = ::opendir("/proc/self/fd");
-    CHECK(dp != nullptr);
-    size_t count = 0;
-    while (dirent* ent = ::readdir(dp)) {
-        if (std::strcmp(ent->d_name, ".") != 0 && std::strcmp(ent->d_name, "..") != 0) {
-            ++count;
-        }
-    }
-    ::closedir(dp);
-    return count;
 }
 
 size_t count_substring_occurrences(std::string_view haystack, std::string_view needle) {

@@ -2,6 +2,7 @@
 #include "capture/virtual_camera.hpp"
 #include "overlay/overlay_renderer.hpp"
 #include "test_http_helpers.hpp"
+#include "wait_for.hpp"
 #include "shared_frame.hpp"
 #include "test_macros.hpp"
 
@@ -275,19 +276,13 @@ void test_overlay_is_drawn_on_a_copy() {
 void test_worker_feeds_virtual_camera_and_web() {
     const std::vector<uint8_t> rgb(64 * 48 * 3, 180);
     const CropRect crop{0, 0, 64, 48};
-    const auto wait_for = [](auto&& pred) {
-        for (int i = 0; i < 300 && !pred(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return pred();
-    };
 
     for (const bool web : {true, false}) {
         ObsServer server;
         ServerConfig scfg;
         scfg.camera_enabled = web;
         scfg.virtual_camera_enabled = true;
-        const int port = start_test_server(server, scfg, 18960);
+        const int port = start_test_server(server, scfg);
 
         FakeState st;
         VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
@@ -341,7 +336,7 @@ void test_worker_animates_between_camera_frames() {
     };
     ObsServer server;
     ServerConfig scfg;
-    start_test_server(server, scfg, 18970);
+    start_test_server(server, scfg);
     OverlayRenderer overlay({true, false});
     FakeState st;
     VirtualCamera cam(std::make_unique<FakeDevice>(st), 30, &overlay);
@@ -375,7 +370,7 @@ void test_worker_animates_between_camera_frames() {
 void test_worker_filter_reaches_the_output() {
     ObsServer server;
     ServerConfig scfg;
-    start_test_server(server, scfg, 18980);
+    start_test_server(server, scfg);
     FakeState st;
     VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
     CHECK(cam.start(64, 48, 0));
@@ -420,7 +415,7 @@ void test_worker_drops_the_frame_when_the_filter_throws() {
     // Without a virtual camera every frame is encoded for the web, watched or not.
     for (const bool with_cam : {true, false}) {
         ObsServer server;
-        const int port = start_test_server(server, ServerConfig{}, 18990);
+        const int port = start_test_server(server, ServerConfig{});
         FakeState st;
         VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
         CHECK(cam.start(64, 48, 0));
