@@ -108,6 +108,11 @@ private:
 
     bool open_listen_socket(const ServerConfig& cfg, ScopedFd& out_sock, std::string& err);
     void accept_loop();
+    void run_maintenance(); // drops connections that have ended
+    // Waits a moment; true if a client can be accepted. Clears `poll_wake_fd` if the wake descriptor fails.
+    bool wait_for_client(bool& poll_wake_fd) const;
+    ScopedFd accept_client(); // empty if there is none
+    void enqueue_client(ScopedFd client); // closes it if too many are waiting
     void http_worker_loop();
     HttpReadStatus read_http_request(int client_fd, std::string& out) const;
     void handle_client(ScopedFd fd);

@@ -321,6 +321,23 @@ void ObsServer::accept_loop() {
     auto last_maintenance = std::chrono::steady_clock::now();
     bool poll_wake_fd = (wake_fd_ >= 0);
 
+    while (running_.load(std::memory_order_acquire)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_maintenance >= std::chrono::milliseconds(150)) {
+            run_maintenance();
+            last_maintenance = now;
+        }
+        if (!wait_for_client(poll_wake_fd)) {
+            continue;
+        }
+        ScopedFd client = accept_client();
+        if (client.valid()) {
+            enqueue_client(std::move(client));
+        }
+    }
+}
+
+void ObsServer::run_maintenance() {
     auto prune_sse = [](SseChannel& ch) {
         try {
             ch.prune_disconnected();
@@ -328,90 +345,80 @@ void ObsServer::accept_loop() {
             log_first_request_error(e);
         }
     };
-    auto run_maintenance = [&]() {
-        try {
-            mjpeg_.reap_finished();
-        } catch (const std::exception& e) {
-            log_first_request_error(e);
-        }
-        prune_sse(emotion_sse_);
-        prune_sse(framing_sse_);
-        prune_sse(reaction_sse_);
-    };
+    try {
+        mjpeg_.reap_finished();
+    } catch (const std::exception& e) {
+        log_first_request_error(e);
+    }
+    prune_sse(emotion_sse_);
+    prune_sse(framing_sse_);
+    prune_sse(reaction_sse_);
+}
 
-    while (running_.load(std::memory_order_acquire)) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - last_maintenance >= std::chrono::milliseconds(150)) {
-            run_maintenance();
-            last_maintenance = now;
-        }
+bool ObsServer::wait_for_client(bool& poll_wake_fd) const {
+    pollfd pfds[2]{};
+    pfds[0].fd = listen_fd_;
+    pfds[0].events = POLLIN;
+    nfds_t nfds = 1;
+    if (poll_wake_fd && wake_fd_ >= 0) {
+        pfds[1].fd = wake_fd_;
+        pfds[1].events = POLLIN;
+        nfds = 2;
+    }
 
-        pollfd pfds[2]{};
-        pfds[0].fd = listen_fd_;
-        pfds[0].events = POLLIN;
-        nfds_t nfds = 1;
-        if (poll_wake_fd && wake_fd_ >= 0) {
-            pfds[1].fd = wake_fd_;
-            pfds[1].events = POLLIN;
-            nfds = 2;
+    const int pr = ::poll(pfds, nfds, 150);
+    if (pr < 0) {
+        if (errno == EINTR) return false;
+        if (!running_.load(std::memory_order_acquire)) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return false;
+    }
+    if (pr == 0) {
+        return false;
+    }
+    if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
+        if (!running_.load(std::memory_order_acquire)) return false;
+        if (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            poll_wake_fd = false;
         }
+    }
+    if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        if (!running_.load(std::memory_order_acquire)) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return false;
+    }
+    return (pfds[0].revents & POLLIN) != 0;
+}
 
-        const int pr = ::poll(pfds, nfds, 150);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            if (!running_.load(std::memory_order_acquire)) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            continue;
-        }
-        if (pr == 0) {
-            continue;
-        }
-        if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
-            if (!running_.load(std::memory_order_acquire)) break;
-            if (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                poll_wake_fd = false;
-            }
-        }
-        if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-            if (!running_.load(std::memory_order_acquire)) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            continue;
-        }
-        if (!(pfds[0].revents & POLLIN)) {
-            continue;
-        }
+ScopedFd ObsServer::accept_client() {
+    sockaddr_in cli{};
+    socklen_t len = sizeof(cli);
+    ScopedFd client(::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&cli), &len, SOCK_CLOEXEC));
+    if (client.valid() || errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
+        return client;
+    }
+    if (errno == EMFILE || errno == ENFILE) {
+        run_maintenance(); // may close connections that ended
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    } else if (running_.load(std::memory_order_acquire)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return client;
+}
 
-        sockaddr_in cli{};
-        socklen_t len = sizeof(cli);
-        const int cfd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&cli), &len, SOCK_CLOEXEC);
-        if (cfd < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
-                continue;
-            }
-            if (errno == EMFILE || errno == ENFILE) {
-                run_maintenance();
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            } else {
-                if (!running_.load(std::memory_order_acquire)) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-            continue;
+void ObsServer::enqueue_client(ScopedFd client) {
+    bool queued = false;
+    try {
+        std::lock_guard<std::mutex> lk(http_queue_mu_);
+        if (!http_stopping_ && http_client_queue_.size() < kMaxPendingHttpClients) {
+            http_client_queue_.push_back(std::move(client));
+            queued = true;
         }
-        ScopedFd accepted_fd(cfd);
-
-        bool queued = false;
-        try {
-            std::lock_guard<std::mutex> lk(http_queue_mu_);
-            if (!http_stopping_ && http_client_queue_.size() < kMaxPendingHttpClients) {
-                http_client_queue_.push_back(std::move(accepted_fd));
-                queued = true;
-            }
-        } catch (const std::exception& e) {
-            log_first_request_error(e);
-        }
-        if (queued) {
-            http_queue_cv_.notify_one();
-        }
+    } catch (const std::exception& e) {
+        log_first_request_error(e);
+    }
+    if (queued) {
+        http_queue_cv_.notify_one();
     }
 }
 
