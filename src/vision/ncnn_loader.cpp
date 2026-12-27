@@ -168,7 +168,7 @@ bool extract_on_gpu(const ncnn::Net& net, const char* input_name, const ncnn::Ma
 
     struct GpuOutput {
         ncnn::VkMat mat; // empty when a CPU layer produced the output
-        bool extracted = false;
+        ncnn::Mat* dst = nullptr; // set once extracted
     };
     std::vector<GpuOutput> outputs(count);
     bool has_gpu_download = false;
@@ -183,7 +183,7 @@ bool extract_on_gpu(const ncnn::Net& net, const char* input_name, const ncnn::Ma
             if (slots[i].required) return false;
             continue;
         }
-        outputs[i].extracted = true;
+        outputs[i].dst = slots[i].dst;
         if (!outputs[i].mat.empty()) {
             cmd.record_download(outputs[i].mat, *slots[i].dst, opt_dl);
             has_gpu_download = true;
@@ -197,18 +197,19 @@ bool extract_on_gpu(const ncnn::Net& net, const char* input_name, const ncnn::Ma
     }
 
     for (size_t i = 0; i < count; ++i) {
-        if (!outputs[i].extracted) continue;
+        ncnn::Mat* const dst = outputs[i].dst;
+        if (!dst) continue;
         if (outputs[i].mat.empty()) {
             // Producer layer ran on CPU and already populated host blob_mats.
-            if (ex.extract(slots[i].name, *slots[i].dst) != 0 && slots[i].required) {
+            if (ex.extract(slots[i].name, *dst) != 0 && slots[i].required) {
                 return false;
             }
-        } else if (!slots[i].dst->empty() && slots[i].dst->elempack != 1) {
+        } else if (!dst->empty() && dst->elempack != 1) {
             ncnn::Mat unpacked;
-            ncnn::convert_packing(*slots[i].dst, unpacked, 1, opt_dl);
-            *slots[i].dst = unpacked;
+            ncnn::convert_packing(*dst, unpacked, 1, opt_dl);
+            *dst = unpacked;
         }
-        if (slots[i].required && slots[i].dst->empty()) {
+        if (slots[i].required && dst->empty()) {
             return false;
         }
     }

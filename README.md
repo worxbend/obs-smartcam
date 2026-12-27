@@ -377,6 +377,14 @@ ctest --test-dir build --output-on-failure
 ./scripts/package.sh
 ```
 
+### Check the code
+
+```bash
+# Look for bugs (.clang-tidy); a configured build directory is enough
+cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy -p build --quiet
+```
+
 ### Measure performance
 
 `scripts/bench.py` measures the CPU and GPU cost of each feature, alone and combined, without a camera. See **[docs/PERFORMANCE.md](docs/PERFORMANCE.md)** for results, how to run it, and what to turn off first on a slow computer.

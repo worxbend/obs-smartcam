@@ -47,6 +47,30 @@ jobs:
       - name: Check overlay page JavaScript
         run: ./scripts/check_web_js.sh
 
+  # Nothing waits for this job, so it cannot stop a release. Tags are skipped: the commit was checked on main.
+  lint:
+    name: Lint C++
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install LLVM 18 tools & headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-tidy-18 cmake ninja-build pkg-config libturbojpeg0-dev
+
+      # Configuring is enough, nothing is built. CMake fetches ncnn and checks its SHA-256.
+      - name: Run clang-tidy
+        run: |
+          cmake -S . -B build-lint -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSMARTCAM_EMBED_MODELS=OFF
+          git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy-18 -p build-lint --quiet
+
   build:
     name: Build & Verify (linux-${{ matrix.arch }})
     needs: checks

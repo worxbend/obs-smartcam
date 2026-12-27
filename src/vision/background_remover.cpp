@@ -143,7 +143,7 @@ struct BackgroundRemover::Rvm {
         }
         cmd.record_download(gpu_alpha, alpha, allocs->download_option(net));
         if (cmd.submit_and_wait() != 0) return false;
-        gpu_states = next;
+        gpu_states = std::move(next);
         remembers = true;
         return true;
     }
@@ -160,7 +160,7 @@ struct BackgroundRemover::Rvm {
         for (size_t i = 0; i < kStates; ++i) {
             if (ex.extract(kStateOut[i], next[i]) != 0 || next[i].empty()) return false;
         }
-        cpu_states = next;
+        cpu_states = std::move(next);
         remembers = true;
         return true;
     }

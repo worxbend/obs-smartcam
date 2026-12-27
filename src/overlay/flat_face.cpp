@@ -717,10 +717,10 @@ std::string build_svg(size_t index) {
 std::string build_json() {
     std::string j = "{\"outlines\":[";
     for (const Outline& o : art().pool) {
-        j += "[";
+        j += '[';
         for (const ArtPoint& p : o) j += tenths(p.x) + "," + tenths(p.y) + ",";
         j.back() = ']';
-        j += ",";
+        j += ',';
     }
     j.back() = ']';
     j += ",\"faces\":{";
@@ -732,7 +732,7 @@ std::string build_json() {
                  ",\"talk\":" + std::to_string(p.talk) + ",\"eyes\":" + (p.eyes_move ? "1" : "0") + ",\"parts\":[";
             for (const auto& part : p.parts) {
                 if (part) {
-                    j += "[";
+                    j += '[';
                     j += std::to_string(part->outline) + "," + std::to_string(part->rgb) + "],";
                 } else {
                     j += "0,";
@@ -744,7 +744,7 @@ std::string build_json() {
         j.back() = ']';
         j += ",\"emitters\":[";
         for (const Emitter& e : f.emitters) {
-            j += "[";
+            j += '[';
             j += std::to_string(static_cast<int>(e.sprite)) + "," + std::to_string(e.rgb) + "," + tenths(e.x) + "," + tenths(e.y) + "," +
                  tenths(e.dx) + "," + tenths(e.dy) + "," + std::to_string(e.period_ms) + "," + std::to_string(e.phase_ms) + "," +
                  tenths(e.size) + "," + std::to_string(e.pose) + "],";
@@ -774,7 +774,7 @@ ArtShapes face_shapes(int emotion_index, int64_t t_ms, int64_t since_switch_ms) 
     {
         const uint32_t slot = slot_of(kPoseMs);
         if (art_noise(slot, 0, 0) < 0.8) {
-            active = static_cast<size_t>(1 + pick(art_noise(slot, 1, 0), static_cast<int>(face.poses.size()) - 1));
+            active = 1 + static_cast<size_t>(pick(art_noise(slot, 1, 0), static_cast<int>(face.poses.size()) - 1));
             const int into = static_cast<int>(t % kPoseMs) - pick(art_noise(slot, 2, 0), 400);
             const int hold = 1200 + pick(art_noise(slot, 3, 0), 900);
             w = ease(static_cast<double>(into) / kMorphMs) * ease(static_cast<double>(hold - into) / kMorphMs);
