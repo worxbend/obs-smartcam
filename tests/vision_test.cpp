@@ -923,6 +923,10 @@ void test_golden_results() {
         CHECK(near(f.score, score, 0.03f));
         CHECK(f.has_landmarks);
         for (const auto& lm : f.landmarks) CHECK(lm.x >= f.x1 && lm.x <= f.x2 && lm.y >= f.y1 && lm.y <= f.y2);
+        // The top 360 rows are 16:9 like a camera picture, which the models see with a border around it
+        const auto wide = detector.detect_rgb(pixels, w, 360, 0.45f);
+        CHECK(wide.size() == 1 && near(wide[0].x1, box[0], 8.0f) && near(wide[0].y1, box[1], 8.0f) &&
+              near(wide[0].x2, box[2], 8.0f) && near(wide[0].y2, box[3], 8.0f));
         // Threshold 0 decodes every proposal of every stride
         for (const auto& d : detector.detect_rgb(pixels, w, h, 0.0f)) {
             CHECK(std::isfinite(d.score) && d.x2 - d.x1 >= 8.0f && d.y2 - d.y1 >= 8.0f);

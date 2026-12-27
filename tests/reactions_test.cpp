@@ -844,7 +844,7 @@ void test_manual_reaction_keeps_the_cooldown() {
     auto blocked = cd_trig.update({tu1}, 1280, 720, 4000);
     CHECK(blocked.hold_progress == 0.0f && blocked.trigger_id == 2);
     auto unblocked = cd_trig.update({tu1}, 1280, 720, 5300);
-    CHECK(unblocked.candidate_id == "thumbs_up");
+    CHECK(!unblocked.active && unblocked.candidate_id == "thumbs_up" && unblocked.trigger_id == 2);
     auto gf2 = cd_trig.update({tu1}, 1280, 720, 5600);
     CHECK(gf2.active && gf2.reaction == ReactionKind::ThumbsUp && gf2.trigger_id == 3);
 

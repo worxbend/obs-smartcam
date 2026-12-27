@@ -25,8 +25,8 @@ void test_replay() {
     std::string err;
     for (size_t i = 0; i < pictures.size(); ++i) {
         CHECK(enc.encode_rgb(std::vector<uint8_t>(64 * 48 * 3, static_cast<uint8_t>(i * 50)).data(), 64, 48, 85, pictures[i], err));
-        if (i == 1) { // a comment segment holding an end marker, like a thumbnail does
-            const uint8_t comment[] = {0xFF, 0xFE, 0x00, 0x04, 0xFF, 0xD9};
+        if (i == 1) { // a comment segment holding a whole (empty) JPEG, like a thumbnail
+            const uint8_t comment[] = {0xFF, 0xFE, 0x00, 0x06, 0xFF, 0xD8, 0xFF, 0xD9};
             pictures[i].insert(pictures[i].begin() + 2, comment, comment + sizeof(comment));
         }
         clip.insert(clip.end(), pictures[i].begin(), pictures[i].end());
