@@ -888,7 +888,7 @@ int main() {
         CHECK(saturating_sub_i64(kMin, 0) == kMin);
         CHECK(saturating_sub_i64(kMax, 0) == kMax);
 
-        // saturating_add_i64 edge cases (INT64_MAX/INT64_MIN overflow & underflow, R10-04)
+        // saturating_add_i64 edge cases (INT64_MAX/INT64_MIN overflow & underflow)
         CHECK(saturating_add_i64(0, 0) == 0);
         CHECK(saturating_add_i64(10, 5) == 15);
         CHECK(saturating_add_i64(10, -3) == 7);
@@ -914,7 +914,7 @@ int main() {
         CHECK(saturating_add_i64(kMax, -1) == kMax - 1);
         CHECK(saturating_add_i64(kMin, 1) == kMin + 1);
 
-        // sanitize_finite edge cases (-0.0f signbit normalization, NaN, +/-Inf, R10-04)
+        // sanitize_finite edge cases (-0.0f signbit normalization, NaN, +/-Inf)
         const float kNaN = std::numeric_limits<float>::quiet_NaN();
         const float kInf = std::numeric_limits<float>::infinity();
         CHECK(sanitize_finite(1.25f) == 1.25f);
@@ -935,7 +935,7 @@ int main() {
             CHECK(sanitize_finite(-kInf, 4.25f) == 4.25f);
         }
 
-        // clamp_finite edge cases (in-range, out-of-range, non-finite & clamped fallbacks, R10-04)
+        // clamp_finite edge cases (in-range, out-of-range, non-finite & clamped fallbacks)
         CHECK(clamp_finite(0.5f, 0.0f, 1.0f, 0.25f) == 0.5f);
         CHECK(clamp_finite(0.0f, 0.0f, 1.0f, 0.25f) == 0.0f);
         CHECK(clamp_finite(1.0f, 0.0f, 1.0f, 0.25f) == 1.0f);
@@ -949,7 +949,7 @@ int main() {
         CHECK(clamp_finite(-kInf, 0.1f, 0.9f, -5.0f) == 0.1f);
     }
 
-    // 11. B02 CLI null-argv guards, pre-populated framing preservation, and non-empty --frame-aspect/--frame-size
+    // 11. CLI null-argv guards, pre-populated framing preservation, and non-empty --frame-aspect/--frame-size
     {
         std::string err;
 
@@ -1046,7 +1046,7 @@ int main() {
 
             const std::filesystem::path tmp_dir =
                 std::filesystem::temp_directory_path() /
-                ("obs_smartcam_cfg_b2_" + std::to_string(static_cast<long>(::getpid())));
+                ("obs_smartcam_cfg_svg_" + std::to_string(static_cast<long>(::getpid())));
             std::error_code ec;
             std::filesystem::remove_all(tmp_dir, ec);
             CHECK(std::filesystem::create_directories(tmp_dir, ec));

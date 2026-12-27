@@ -285,10 +285,10 @@ int main() {
         // load_jpeg_file & decode_mjpeg_frame: roundtrip valid file, benign UVC warning,
         // truncated/fatal rejection, non-regular file rejection, and preserve `out` untouched on errors
         const auto tmp_dir = std::filesystem::temp_directory_path();
-        const auto valid_path = tmp_dir / ("smartcam_b03_valid_" + std::to_string(::getpid()) + ".jpg");
-        const auto empty_path = tmp_dir / ("smartcam_b03_empty_" + std::to_string(::getpid()) + ".jpg");
-        const auto bad_path = tmp_dir / ("smartcam_b03_bad_" + std::to_string(::getpid()) + ".jpg");
-        const auto fifo_path = tmp_dir / ("smartcam_b03_fifo_" + std::to_string(::getpid()) + ".jpg");
+        const auto valid_path = tmp_dir / ("smartcam_valid_" + std::to_string(::getpid()) + ".jpg");
+        const auto empty_path = tmp_dir / ("smartcam_empty_" + std::to_string(::getpid()) + ".jpg");
+        const auto bad_path = tmp_dir / ("smartcam_bad_" + std::to_string(::getpid()) + ".jpg");
+        const auto fifo_path = tmp_dir / ("smartcam_fifo_" + std::to_string(::getpid()) + ".jpg");
 
         std::vector<uint8_t> valid_jpg;
         {
@@ -508,7 +508,7 @@ int main() {
             CHECK(pat_out.data == pat_before.data);
 
             // Persistent tjInitDecompress() handle reuse across:
-            // valid -> bad-header -> bad-Huffman -> EOI-padded -> valid MJPEG frames (R01-04)
+            // valid -> bad-header -> bad-Huffman -> EOI-padded -> valid MJPEG frames
             {
                 struct ScopedTjDecompress {
                     tjhandle handle = tjInitDecompress();
@@ -591,7 +591,7 @@ int main() {
         CHECK(loaded.width == orig_w && loaded.height == orig_h && loaded.data.size() == orig_sz);
         CHECK(!load_jpeg_file(bad_path.string(), loaded, err));
         CHECK(loaded.width == orig_w && loaded.height == orig_h && loaded.data.size() == orig_sz);
-        CHECK(!load_jpeg_file((tmp_dir / "does_not_exist_b03.jpg").string(), loaded, err));
+        CHECK(!load_jpeg_file((tmp_dir / "does_not_exist.jpg").string(), loaded, err));
         CHECK(loaded.width == orig_w && loaded.height == orig_h && loaded.data.size() == orig_sz);
         CHECK(!load_jpeg_file(tmp_dir.string(), loaded, err));
         CHECK(loaded.width == orig_w && loaded.height == orig_h && loaded.data.size() == orig_sz);

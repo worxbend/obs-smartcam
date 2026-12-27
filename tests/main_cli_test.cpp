@@ -403,7 +403,7 @@ void test_device_selection_seam() {
 }
 
 void test_find_models_dir_seam(const std::filesystem::path& tmp_dir, const std::string& tag) {
-    const auto root = tmp_dir / ("smartcam_b04_find_models_" + tag);
+    const auto root = tmp_dir / ("smartcam_find_models_" + tag);
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
 
@@ -593,7 +593,7 @@ struct FakeControlPublisher {
 };
 
 void test_runtime_seams_and_capture_loss() {
-    // sanitize_emotion_index bounds checking (R04-06)
+    // sanitize_emotion_index bounds checking
     for (int i = 0; i < ofe::kNumEmotions; ++i) {
         CHECK(ofe::sanitize_emotion_index(i) == i);
     }
@@ -616,7 +616,7 @@ void test_runtime_seams_and_capture_loss() {
         CHECK(pub.published_reactions.size() == 1);
     }
 
-    // Capture-loss state settling across retries (R04-02)
+    // Capture-loss state settling across retries
     {
         ofe::FrameMotionMeter motion;
         std::vector<uint8_t> dark(64 * 36 * 3, 20);
@@ -844,7 +844,7 @@ void test_runtime_seams_and_capture_loss() {
 
 void test_stall_retry_state_settlement() {
     // Mirrors LiveSessionPipeline::handle_grab_failure() branching directly on CaptureHealth's
-    // consolidated GrabFailureDecision::should_settle policy (R04-02).
+    // consolidated GrabFailureDecision::should_settle policy.
     static_assert(ofe::CaptureHealth::kGrabStallSettleMs == 350);
 
     struct StallFixture {
@@ -1029,7 +1029,7 @@ int main(int argc, char** argv) {
     const auto tmp_dir = std::filesystem::temp_directory_path();
     const std::string tag = std::to_string(::getpid());
 
-    // 0. Direct unit tests for extracted CLI runtime seams (R04-01..06)
+    // 0. Direct unit tests for extracted CLI runtime seams
     test_device_selection_seam();
     test_find_models_dir_seam(tmp_dir, tag);
     test_runtime_seams_and_capture_loss();
@@ -1049,8 +1049,8 @@ int main(int argc, char** argv) {
     }
 
     // Create temporary valid JPEG and empty models directory for offline tests
-    const auto valid_jpg = tmp_dir / ("smartcam_b04_valid_" + tag + ".jpg");
-    const auto empty_models = tmp_dir / ("smartcam_b04_empty_models_" + tag);
+    const auto valid_jpg = tmp_dir / ("smartcam_valid_" + tag + ".jpg");
+    const auto empty_models = tmp_dir / ("smartcam_empty_models_" + tag);
     std::error_code ec;
     std::filesystem::create_directories(empty_models, ec);
     {
@@ -1066,7 +1066,7 @@ int main(int argc, char** argv) {
     // 2. Fail-fast --image readability validation BEFORE model loading
     {
         const auto r = run_binary(bin, {
-            "--image", (tmp_dir / ("does_not_exist_b04_" + tag + ".jpg")).string(),
+            "--image", (tmp_dir / ("does_not_exist_" + tag + ".jpg")).string(),
             "--models-dir", empty_models.string(),
         });
         CHECK(r.exit_code == 1);
@@ -1074,7 +1074,7 @@ int main(int argc, char** argv) {
         CHECK(r.out.find("Loaded models") == std::string::npos);
     }
 
-    // 3. Fail-fast strict --device index parsing BEFORE model loading (R04-03)
+    // 3. Fail-fast strict --device index parsing BEFORE model loading
     {
         for (const char* bad_dev : {"0abc", "-1", "+0", "999999999999999"}) {
             const std::string bad_str(bad_dev);
@@ -1172,7 +1172,7 @@ int main(int argc, char** argv) {
         CHECK(r_full.out.find("Hands detected:") != std::string::npos);
     }
 
-    // 7b. Face-detected + emotion + crop formatting path on models/test.jpg (R04-06)
+    // 7b. Face-detected + emotion + crop formatting path on models/test.jpg
     {
         const auto test_jpg = std::filesystem::path(SMARTCAM_MODELS_DIR) / "test.jpg";
         CHECK(std::filesystem::exists(test_jpg));
@@ -1263,7 +1263,7 @@ int main(int argc, char** argv) {
         CHECK(r_emo_rf.out.find("Hands detected:") == std::string::npos);
     }
 
-    // 7c. Subprocess SIGINT & SIGTERM clean exit-0 tests (R04-06)
+    // 7c. Subprocess SIGINT & SIGTERM clean exit-0 tests
     {
         const auto test_jpg = std::filesystem::path(SMARTCAM_MODELS_DIR) / "test.jpg";
         CHECK(std::filesystem::exists(test_jpg));
@@ -1291,14 +1291,14 @@ int main(int argc, char** argv) {
         }
     }
 
-    // 8. Model-pair validation (R04-05): dangling .param without .bin triggers fallback to complete RetinaFace pair,
+    // 8. Model-pair validation: dangling .param without .bin triggers fallback to complete RetinaFace pair,
     //    and a dangling RetinaFace .param without .bin must NOT trigger a bogus fallback warning.
     {
         const auto models_src = std::filesystem::path(SMARTCAM_MODELS_DIR);
         const auto rf_param = models_src / "RetinaFace_mobile320.ncnn.param";
         const auto rf_bin = models_src / "RetinaFace_mobile320.ncnn.bin";
         if (std::filesystem::exists(rf_param) && std::filesystem::exists(rf_bin)) {
-            const auto partial_dir = tmp_dir / ("smartcam_b04_partial_models_" + tag);
+            const auto partial_dir = tmp_dir / ("smartcam_partial_models_" + tag);
             std::filesystem::create_directories(partial_dir, ec);
             CHECK(!ec);
             {
@@ -1340,9 +1340,9 @@ int main(int argc, char** argv) {
         }
     }
 
-    // 8b. Regular-file validation (R04-05): directories named like .ncnn.param/.bin are ignored
+    // 8b. Regular-file validation: directories named like .ncnn.param/.bin are ignored
     {
-        const auto dir_models = tmp_dir / ("smartcam_b04_dir_models_" + tag);
+        const auto dir_models = tmp_dir / ("smartcam_dir_models_" + tag);
         std::filesystem::create_directories(dir_models / "palm_full.ncnn.param", ec);
         CHECK(!ec);
         std::filesystem::create_directories(dir_models / "palm_full.ncnn.bin", ec);
@@ -1393,9 +1393,9 @@ int main(int argc, char** argv) {
         std::filesystem::remove_all(dir_models, ec);
     }
 
-    // 9. Lazy models_dir resolution (R04-05) + boundary-clamped runtime flags on --image
+    // 9. Lazy models_dir resolution + boundary-clamped runtime flags on --image
     {
-        const auto isolated_cwd = tmp_dir / ("smartcam_b04_isolated_cwd_" + tag);
+        const auto isolated_cwd = tmp_dir / ("smartcam_isolated_cwd_" + tag);
         std::filesystem::create_directories(isolated_cwd, ec);
         CHECK(!ec);
 

@@ -652,7 +652,7 @@ int main() {
         (void)scrfd.detect_rgb(rgb64.data(), 64, 64, 0.0f, 0.4f);
     }
 
-    // FaceDetector SCRFD 10g: exact-sized 1x1, 8x64, and 64x8 inputs cleanly return empty (R02-01)
+    // FaceDetector SCRFD 10g: exact-sized 1x1, 8x64, and 64x8 inputs cleanly return empty
     if (std::filesystem::exists(models_dir / "scrfd_10g_kps.ncnn.param") &&
         std::filesystem::exists(models_dir / "scrfd_10g_kps.ncnn.bin")) {
         FaceDetector scrfd10;

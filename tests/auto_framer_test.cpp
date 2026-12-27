@@ -86,7 +86,7 @@ void test_parsers_and_output_dimensions() {
     CHECK(ow == 1280 && oh == 720);
 
     // Explicit req_w/req_h: exact even sizes, [64..3840]x[64..2160] clamping,
-    // odd-to-even rounding, and partial zero/negative fallback (R10-04)
+    // odd-to-even rounding, and partial zero/negative fallback
     compute_output_dimensions(1280, 720, 0.0f, 960, 540, ow, oh);
     CHECK(ow == 960 && oh == 540);
     compute_output_dimensions(1280, 720, 1.0f, 960, 540, ow, oh);
@@ -839,7 +839,7 @@ void test_async_video_worker_and_jpeg_edges() {
             CHECK(worker.encode_error_count() == 0);
         }
 
-        // Multi-threaded submit() vs stop()/start() lifecycle stress test (R01-04, TSan-safe):
+        // Multi-threaded submit() vs stop()/start() lifecycle stress test (TSan-safe):
         // producer threads continuously hammer submit() across stop(), start(), and in-place
         // dimension-changing start() restarts without pausing between lifecycle transitions.
         {
@@ -1710,7 +1710,7 @@ void test_bilinear_crop_and_reset_clamps() {
     }
 }
 
-void test_b02_numerical_stability_and_overflow_safety() {
+void test_numerical_stability_and_overflow_safety() {
     // (a) Non-terminating aspect ratios (1600x720, 1920x900, 800x720, 1366x768, 2560x1080) under
     //     --no-auto-frame and auto-frame: non-negative crop_px.x/y (no -0.0), state.w/h <= 1.0, no "-0.0000"
     const std::pair<int, int> tricky_dims[] = {
@@ -2025,7 +2025,7 @@ void test_capture_health_state_machine() {
     }
 }
 
-void test_b2_post_reset_blink_clamping_motion_and_blending() {
+void test_post_reset_blink_clamping_motion_and_blending() {
     // (a) Post-reset single-frame blink honors lost_hold_ms without resetting 1-Euro filters,
     //     while an immediate post-reset empty frame (no re-acquisition) still skips holding
     {
@@ -2334,13 +2334,13 @@ void test_b2_post_reset_blink_clamping_motion_and_blending() {
     }
 }
 
-void test_b02_motion_reset_invariants() {
+void test_motion_reset_invariants() {
     auto mk_face = [](float cx, float cy, float w, float h) {
         return FaceBox{cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, 0.96f, false, {}};
     };
 
     // (a) AutoFramer resolution change clears stale motion velocity, energy, and last_update_ms
-    //     for both enabled and disabled auto-framing modes (R03-02 + R10-06)
+    //     for both enabled and disabled auto-framing modes
     for (bool enabled : {true, false}) {
         AutoFrameConfig cfg;
         cfg.enabled = enabled;
@@ -2464,7 +2464,7 @@ void test_b02_motion_reset_invariants() {
         CHECK(n_fwd.state.timestamp_ms == -4934);
     }
 
-    // (a3) Enabled AutoFramer negative starting timestamps (R10-04):
+    // (a3) Enabled AutoFramer negative starting timestamps:
     //      initial acquisition, forward pan/motion tracking, backwards & duplicate timestamp rejection,
     //      lost-hold transition & post-hold recentering, and post-reset recovery
     {
@@ -2607,7 +2607,7 @@ void test_b02_motion_reset_invariants() {
     }
 
     // (b) FrameMotionMeter resets cleanly on null or undersized frames so the next valid frame
-    //     re-seeds instead of diffing against stale prev_ state (R04-04)
+    //     re-seeds instead of diffing against stale prev_ state
     {
         FrameMotionMeter meter;
         const auto b0 = make_blob(128, 72, 16, 20, 24, 32);
@@ -2662,7 +2662,7 @@ void test_b02_motion_reset_invariants() {
         CHECK(reseed_neg.energy == 0.0f && reseed_neg.vx == 0.0f && reseed_neg.vy == 0.0f);
     }
 
-    // (b2) FrameMotionMeter negative starting timestamps (R10-04):
+    // (b2) FrameMotionMeter negative starting timestamps:
     //      initial zero-energy seed, forward centroid velocity, backwards/duplicate timestamp guard,
     //      >350 ms stall decay, and reset recovery
     {
@@ -2723,7 +2723,7 @@ void test_b02_motion_reset_invariants() {
     }
 }
 
-void test_b07_auto_framer_regressions() {
+void test_framer_time_window_and_thin_sources() {
     auto mk_face = [](float cx, float cy, float w, float h, float score = 0.95f) {
         return FaceBox{cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, score, false, {}};
     };
@@ -2889,14 +2889,14 @@ int main() {
     test_async_video_worker_and_jpeg_edges();
     test_numeric_and_ubsan_hardening();
     test_bilinear_crop_and_reset_clamps();
-    test_b02_numerical_stability_and_overflow_safety();
+    test_numerical_stability_and_overflow_safety();
     test_resize_matches_reference();
     test_blur_leaves_out_the_person_on_both_sides();
     test_sharpen_does_not_depend_on_position();
     test_capture_health_state_machine();
-    test_b2_post_reset_blink_clamping_motion_and_blending();
-    test_b02_motion_reset_invariants();
-    test_b07_auto_framer_regressions();
+    test_post_reset_blink_clamping_motion_and_blending();
+    test_motion_reset_invariants();
+    test_framer_time_window_and_thin_sources();
 
     std::cout << "All auto-framer, CaptureHealth, JPEG, and decoupled ObsServer tests passed!\n";
     return 0;

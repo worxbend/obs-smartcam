@@ -702,7 +702,7 @@ void test_calibrator_live_recalibration_and_int64_spans() {
     }
     CHECK(cal_back.is_calibrating() && !cal_back.is_calibrated() && cal_back.sample_count() == 0);
 
-    // Pre-start timestamps rejected on initial calibration and live recalibration (R03-03)
+    // Pre-start timestamps rejected on initial calibration and live recalibration
     {
         NeutralCalibrator cal_pre(300, 2.5f);
         cal_pre.start(2000);
@@ -985,7 +985,7 @@ void test_config_clamps_include_neutral_zero_bounds_and_roi_extremes() {
 }
 
 void test_monotonic_hold_and_overflow_safe_roi() {
-    // 16. Monotonic hold & backwards-timestamp rejection (R03-01 / R10-01) + overflow-safe ROI midpoint
+    // 16. Monotonic hold & backwards-timestamp rejection + overflow-safe ROI midpoint
     const EmotionPrediction happy = make_happy_pred();
     const EmotionPrediction neutral = make_neutral_pred();
     const NormalizedBox box = make_default_box();
@@ -1244,7 +1244,7 @@ void test_calibrator_overflow_va_sanitization_ties_and_isolation() {
 }
 
 void test_calibrator_pre_start_timestamp_rejection() {
-    // 18. NeutralCalibrator pre-start timestamp rejection (R03-03)
+    // 18. NeutralCalibrator pre-start timestamp rejection
     NeutralCalibrator pre_cal(400, 2.5f);
     pre_cal.start(5000);
 
@@ -1273,7 +1273,7 @@ void test_calibrator_pre_start_timestamp_rejection() {
 }
 
 void test_active_emotion_hysteresis_stickiness() {
-    // 19. Active-emotion hysteresis stickiness against a higher competing sub-threshold emotion (R10-04)
+    // 19. Active-emotion hysteresis stickiness against a higher competing sub-threshold emotion
     const EmotionPrediction happy = make_happy_pred();
     const NormalizedBox box = make_default_box();
 
@@ -1352,7 +1352,7 @@ void test_active_emotion_hysteresis_stickiness() {
 }
 
 void test_monotonic_timestamp_watermark_and_hidden_rejection() {
-    // 20. Monotonic timestamp watermark in EmotionTrigger::update(), update_no_face(), and clear_active() (R03-01 / R10-01)
+    // 20. Monotonic timestamp watermark in EmotionTrigger::update(), update_no_face(), and clear_active()
     const EmotionPrediction happy = make_happy_pred();
     const EmotionPrediction neutral = make_neutral_pred();
     const NormalizedBox box = make_default_box();

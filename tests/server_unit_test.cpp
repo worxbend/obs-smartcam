@@ -225,7 +225,7 @@ void test_http_protocol_helpers() {
         std::string("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Nul: a") + '\0' + "b\r\n";
     CHECK(!validate_http_header_block(hdr_with_nul));
 
-    // Exact '&'-delimited query parameter matching including R10-06 edge delimiters
+    // Exact '&'-delimited query parameter matching including edge delimiters
     CHECK(find_query_param("username=foo&name=hearts", "name") == std::optional<std::string_view>("hearts"));
     CHECK(find_query_param("name=fireworks&other=1", "name") == std::optional<std::string_view>("fireworks"));
     CHECK(find_query_param("a=1&name=first&name=second", "name") == std::optional<std::string_view>("first"));
@@ -446,7 +446,7 @@ void test_http_protocol_helpers() {
     append_loopback_cors_header(hdr, "");
     CHECK(hdr.empty());
 
-    // R10-02: is_allowed_host() and is_allowed_origin_for_request() fail closed on invalid bind_port
+    // is_allowed_host() and is_allowed_origin_for_request() fail closed on invalid bind_port
     {
         const OriginHeader absent{false, false, {}};
         const OriginHeader loopback{true, false, "http://127.0.0.1:8787"};
@@ -520,7 +520,7 @@ void test_embedded_web_overlay_and_svg_contracts() {
     CHECK(react_html.find("framedMode && st.framed_anchor ? st.framed_anchor : st.anchor") != std::string_view::npos);
     CHECK(react_html.find("retryDelayMs = 500;\n      resize();\n      connect();") != std::string_view::npos);
 
-    // Mask page embedded HTML contract (including R06-01/R06-02 regression)
+    // Mask page embedded HTML contract
     const std::string_view mask_html = kMaskPageHtml;
     CHECK(mask_html.find("/api/framing/events") != std::string_view::npos);
     CHECK(mask_html.find("baseRadiusFor(") != std::string_view::npos);
@@ -581,7 +581,7 @@ void test_embedded_web_overlay_and_svg_contracts() {
     CHECK(mask_html.find("fbm(theta * 1.4") == std::string_view::npos);
     CHECK(mask_html.find("fbm(theta * 1.4, t * 2.1)") == std::string_view::npos);
 
-    // Camera page embedded HTML contract (strict decoupling from /api/emotion/events + R06-01/R06-02 regression)
+    // Camera page embedded HTML contract (strict decoupling from /api/emotion/events)
     const std::string_view cam_html = kCameraPageHtml;
     CHECK(cam_html.find("OBS Auto-Framed Camera") != std::string_view::npos);
     CHECK(cam_html.find("/api/framing/events") != std::string_view::npos);
@@ -1044,10 +1044,10 @@ void test_svg_file_writer_and_path_validation() {
         std::filesystem::remove_all(base_dir, ec);
     }
 
-    // (d) R10-04: validate_svg_output_path() & SvgFileWriter::write() failing fast with EISDIR
+    // (d) validate_svg_output_path() & SvgFileWriter::write() failing fast with EISDIR
     //     and zero temp files for non-existent trailing-slash paths & directory-reference syntax
     {
-        char dir_tmpl[] = "/tmp/obs_smartcam_b04_svg_XXXXXX";
+        char dir_tmpl[] = "/tmp/obs_smartcam_svg_XXXXXX";
         char* dir_cstr = ::mkdtemp(dir_tmpl);
         CHECK(dir_cstr != nullptr);
         const std::string base_dir(dir_cstr);
@@ -1227,7 +1227,7 @@ void test_socket_io_primitives() {
         ::close(pair[1]);
     }
 
-    // (d) R10-05: send_iov_all_until() sending > IOV_MAX iovecs (1030 and 2500) cleanly over a socketpair
+    // (d) send_iov_all_until() sending > IOV_MAX iovecs (1030 and 2500) cleanly over a socketpair
     for (size_t num_iovs : {size_t{1030}, size_t{2500}}) {
         int pair[2]{-1, -1};
         CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
