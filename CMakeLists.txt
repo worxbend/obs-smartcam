@@ -156,7 +156,10 @@ if(SMARTCAM_HAS_BRANCH_PROTECTION)
     list(APPEND SMARTCAM_HARDENING_FLAGS "$<$<COMPILE_LANGUAGE:CXX>:-mbranch-protection=standard>")
 endif()
 
+# Ubuntu's GCC turns _FORTIFY_SOURCE on by itself. It replaces calls like poll() with checked versions,
+# which the sanitizers and the fake camera of the tests do not see.
 set(SMARTCAM_SAN_COMPILE_FLAGS
+    "$<$<COMPILE_LANGUAGE:CXX>:-U_FORTIFY_SOURCE>"
     "$<$<COMPILE_LANGUAGE:CXX>:-fsanitize=address,undefined>"
     "$<$<COMPILE_LANGUAGE:CXX>:-fno-omit-frame-pointer>"
     "$<$<COMPILE_LANGUAGE:CXX>:-fno-sanitize-recover=all>"
@@ -177,6 +180,7 @@ set(SMARTCAM_SAN_LINK_FLAGS
 )
 
 set(SMARTCAM_TSAN_COMPILE_FLAGS
+    "$<$<COMPILE_LANGUAGE:CXX>:-U_FORTIFY_SOURCE>"
     "$<$<COMPILE_LANGUAGE:CXX>:-fsanitize=thread>"
     "$<$<COMPILE_LANGUAGE:CXX>:-fno-omit-frame-pointer>"
     "$<$<COMPILE_LANGUAGE:CXX>:-fno-sanitize-recover=all>"
