@@ -4,6 +4,7 @@
 #include "features/auto_framer.hpp"
 #include "features/background.hpp"
 #include "features/frame_motion.hpp"
+#include "features/image_resize.hpp"
 #include "features/sharpen.hpp"
 #include "server/obs_server.hpp"
 #include "test_http_helpers.hpp"

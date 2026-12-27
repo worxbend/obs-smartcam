@@ -3,7 +3,7 @@
 #include "capture/jpeg_encoder.hpp"
 #include "capture/v4l2_camera.hpp"
 #include "capture/virtual_camera.hpp"
-#include "features/auto_framer.hpp"
+#include "features/image_resize.hpp"
 #include "features/limits.hpp"
 #include "server/obs_server.hpp"
 

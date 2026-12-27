@@ -183,9 +183,4 @@ bool parse_frame_size(const std::string& spec, int& out_w, int& out_h, std::stri
 void compute_output_dimensions(int src_w, int src_h, float target_aspect,
                                int req_w, int req_h, int& out_w, int& out_h);
 
-// Sub-pixel bilinear crop and resize from RGB24 source into pre-allocated RGB24 destination.
-void crop_and_resize_rgb(const uint8_t* src_rgb, int src_w, int src_h,
-                         const CropRect& crop,
-                         uint8_t* dst_rgb, int dst_w, int dst_h);
-
 } // namespace ofe

@@ -1,6 +1,6 @@
 #include "features/background.hpp"
 
-#include "features/auto_framer.hpp"
+#include "features/image_resize.hpp"
 
 #include <algorithm>
 #include <cctype>

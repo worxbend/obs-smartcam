@@ -1,7 +1,7 @@
 #include "capture/virtual_camera.hpp"
 
 #include "capture/v4l2_util.hpp"
-#include "features/auto_framer.hpp"
+#include "features/image_resize.hpp"
 #include "overlay/overlay_renderer.hpp"
 
 #include <algorithm>

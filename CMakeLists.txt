@@ -176,6 +176,7 @@ add_library(obs_smartcam_core STATIC
     src/features/background.cpp
     src/features/emotion_trigger.cpp
     src/features/gesture_reactions.cpp
+    src/features/image_resize.cpp
     src/features/sharpen.cpp
     src/overlay/flat_art.cpp
     src/overlay/flat_face.cpp
