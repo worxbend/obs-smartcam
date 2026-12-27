@@ -225,19 +225,19 @@ target_include_directories(obs_smartcam_vision PUBLIC src)
 target_link_libraries(obs_smartcam_vision PUBLIC obs_smartcam_core ncnn Threads::Threads)
 target_compile_options(obs_smartcam_vision PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
 
-add_executable(obs-smartcam
+# Everything of the application except main(), so that tests can link it.
+add_library(obs_smartcam_app STATIC
     src/app_runtime.cpp
     src/live_session.cpp
-    src/main.cpp
 )
+target_include_directories(obs_smartcam_app PUBLIC src)
+target_link_libraries(obs_smartcam_app PUBLIC obs_smartcam_core obs_smartcam_capture obs_smartcam_vision Threads::Threads)
+target_compile_options(obs_smartcam_app PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
+
+add_executable(obs-smartcam src/main.cpp)
 smartcam_configure_embedded_models(obs-smartcam)
 target_include_directories(obs-smartcam PRIVATE src)
-target_link_libraries(obs-smartcam PRIVATE
-    obs_smartcam_core
-    obs_smartcam_capture
-    obs_smartcam_vision
-    Threads::Threads
-)
+target_link_libraries(obs-smartcam PRIVATE obs_smartcam_app)
 target_link_options(obs-smartcam PRIVATE
     -Wl,--as-needed
     -Wl,-z,relro,-z,now
@@ -253,7 +253,7 @@ target_compile_definitions(obs-smartcam PRIVATE SMARTCAM_VERSION="${SMARTCAM_VER
 target_compile_options(obs-smartcam PRIVATE ${SMARTCAM_CXX_WARN_FLAGS})
 
 if(NOT SMARTCAM_SANITIZERS AND NOT SMARTCAM_TSAN)
-    foreach(_hardened IN ITEMS obs_smartcam_core obs_smartcam_capture obs_smartcam_vision obs-smartcam)
+    foreach(_hardened IN ITEMS obs_smartcam_core obs_smartcam_capture obs_smartcam_vision obs_smartcam_app obs-smartcam)
         target_compile_options(${_hardened} PRIVATE ${SMARTCAM_HARDENING_FLAGS})
     endforeach()
 endif()
@@ -270,6 +270,7 @@ if(SMARTCAM_SANITIZERS OR SMARTCAM_TSAN)
         obs_smartcam_core
         obs_smartcam_capture
         obs_smartcam_vision
+        obs_smartcam_app
     )
         target_compile_options(${_san_lib} PRIVATE ${_active_san_compile_flags})
         target_link_options(${_san_lib} INTERFACE ${_active_san_link_flags})
