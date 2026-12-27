@@ -1,97 +1,7 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Hand gesture reactions page (/reactions): flat animated shapes on a transparent canvas, idle when
-// nothing plays. The art comes from /emoji/art.json. Supports ?framed=1 (over /camera), ?mirror=1, ?debug=1.
-inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>OBS Gesture Reactions</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: transparent !important;
-    font-family: system-ui, sans-serif;
-    user-select: none;
-  }
-  canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-  #debug-hud {
-    position: fixed;
-    left: 12px;
-    bottom: 12px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    background: rgba(10, 12, 18, 0.78);
-    color: #dbeafe;
-    font-size: 12px;
-    font-family: monospace;
-    line-height: 1.5;
-    white-space: pre-line;
-    display: none;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    min-width: 300px;
-  }
-  #debug-hud.show { display: block; }
-  #hold-bar-wrap {
-    margin-top: 6px;
-    width: 100%;
-    height: 6px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.14);
-    overflow: hidden;
-  }
-  #hold-bar {
-    width: 0%;
-    height: 100%;
-    background: linear-gradient(90deg, #38bdf8, #4ade80);
-    transition: width 60ms linear;
-  }
-</style>
-</head>
-<body>
-<canvas id="fx"></canvas>
-<div id="debug-hud">
-  <div id="debug-txt">Connecting to /api/reactions/events ...</div>
-  <div id="hold-bar-wrap"><div id="hold-bar"></div></div>
-</div>
-<script>
-(() => {
-  const params = new URLSearchParams(window.location.search);
-  const debugMode = params.get("debug") === "1";
-  const mirrorMode = params.get("mirror") === "1";
-  const framedMode = params.get("framed") === "1"; // the hand's place in the auto-framed picture
-
-  const canvas = document.getElementById("fx");
-  const ctx = canvas.getContext("2d", { alpha: true });
-  const debugHud = document.getElementById("debug-hud");
-  const debugTxt = document.getElementById("debug-txt");
-  const holdBar = document.getElementById("hold-bar");
-
-  if (debugMode) debugHud.classList.add("show");
-
-  function resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.max(1, Math.round(window.innerWidth * dpr));
-    canvas.height = Math.max(1, Math.round(window.innerHeight * dpr));
-  }
-  resize();
-  window.addEventListener("resize", resize);
-
-  const clamp = (v, lo, hi) => (typeof v !== "number" || Number.isNaN(v) ? lo : v < lo ? lo : v > hi ? hi : v);
-
-  // --- flat reactions: keep in step with src/overlay/flat_reaction.cpp ---
+// The drawing of the gesture reactions, for the /reactions page and the site. Needs util.js.
+// Keep in step with src/overlay/flat_reaction.cpp. outlines() returns the outlines of
+// /emoji/art.json; it is called only while drawing, because the art may arrive later.
+function createFlatReactions(outlines) {
   // Everything is measured in units of 1/100 of the picture's height. A paint is 0xAARRGGBB, or
   // [top, bottom] for a gradient from the shape's top to its bottom.
   const TAU = Math.PI * 2;
@@ -102,7 +12,6 @@ inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
   const HEART_TONES = [[0xffff6b8b, 0xfff0285f], [0xffff9ad5, 0xffe0379a], [0xffff8f70, 0xfff2413f], [0xffc79bff, 0xff8b45f0]];
   const GOLD = [0xffffe08a, 0xffffb02e];
   const BODY = 0, DOT = 1, HEART = 2; // shared outlines
-  let art = null;
 
   // Same formula as art_noise() in src/overlay/flat_art.cpp.
   function noise(slot, item, channel) {
@@ -163,7 +72,7 @@ inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
       this.group = 0;
       this.opacity = 1;
     }
-    sprite(id, paint, x = 0, y = 0, kx = 1, ky = 1) { this.poly(art.outlines[id], paint, x, y, kx, ky); }
+    sprite(id, paint, x = 0, y = 0, kx = 1, ky = 1) { this.poly(outlines()[id], paint, x, y, kx, ky); }
     dot(x, y, rx, ry, paint) { this.sprite(DOT, paint, x, y, rx / 50, ry / 50); }
     // Line with round ends; the two ends can have different widths.
     bar(x0, y0, x1, y1, thick0, thick1, paint) {
@@ -221,7 +130,7 @@ inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
   let halfHeart = null;
   function foldedHeart(p, c, opacity) {
     if (!halfHeart) {
-      const o = art.outlines[HEART];
+      const o = outlines()[HEART];
       halfHeart = o.filter((v, i) => o[i - (i % 2)] >= 0);
     }
     p.begin(opacity);
@@ -610,206 +519,6 @@ inline constexpr std::string_view kReactionsPageHtml = R"HTML(<!doctype html>
       c.restore();
     }
   }
-  // --- end flat reactions ---
 
-  const MAX_ACTIVE_EFFECTS = 3;
-  const effects = [];
-  let artLoading = false;
-  let rafId = null;
-  let destroyed = false;
-
-  function loadArt() {
-    if (art || artLoading || destroyed) return;
-    artLoading = true;
-    fetch("/emoji/art.json", { cache: "no-cache" })
-      .then((resp) => (resp.ok ? resp.json() : null))
-      .then((data) => {
-        if (!data || !data.outlines) return;
-        art = data;
-        startLoop();
-      })
-      .catch(() => {}) // tried again on the next connection or reaction
-      .finally(() => { artLoading = false; });
-  }
-
-  function triggerEffect(kind, anchor) {
-    if (!Object.hasOwn(EFFECTS, kind)) return;
-    const ok = anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y);
-    const ax = ok ? clamp(anchor.x, 0, 1) : 0.5;
-    if (effects.length >= MAX_ACTIVE_EFFECTS) effects.shift();
-    effects.push({
-      kind,
-      start: performance.now(),
-      seed: Math.floor(Math.random() * 0x7fffffff),
-      ax: mirrorMode ? 1 - ax : ax,
-      ay: ok ? clamp(anchor.y, 0, 1) : 0.5
-    });
-    loadArt();
-    startLoop();
-  }
-
-  function clearCanvas() {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }
-
-  function draw(now) {
-    rafId = null;
-    for (let i = effects.length - 1; i >= 0; i--) {
-      if ((now - effects[i].start) * 0.001 >= EFFECTS[effects[i].kind][0]) effects.splice(i, 1);
-    }
-    clearCanvas();
-    const scale = canvas.height / 100;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    for (const fx of effects) {
-      const t = Math.max(0, now - fx.start) * 0.001;
-      fillShapes(ctx, reactionShapes(fx.kind, t, fx.seed, canvas.width / scale, fx.ax, fx.ay), scale);
-    }
-    startLoop();
-  }
-
-  function startLoop() {
-    if (rafId !== null || destroyed || document.hidden || effects.length === 0 || !art) return;
-    rafId = requestAnimationFrame(draw);
-  }
-
-  function stopLoop() {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }
-
-  function clearEffects() {
-    effects.length = 0;
-    clearCanvas();
-  }
-
-  loadArt();
-
-  let lastTriggerId = -1;
-  let es = null;
-  let connGen = 0;
-  let retryTimer = null;
-  let retryDelayMs = 500;
-
-  function applyState(st) {
-    if (!st || typeof st !== "object") return;
-    if (debugMode) {
-      if (st.enabled === false) {
-        debugTxt.textContent = "Reactions module disabled (--no-reactions).";
-        holdBar.style.width = "0%";
-      } else {
-        const posesTxt = Array.isArray(st.poses) && st.poses.length ? ` [${st.poses.join(", ")}]` : "";
-        debugTxt.textContent =
-          `REACTIONS | hands=${st.hands ?? 0}${posesTxt} | candidate=${st.candidate || "none"} | last=${st.reaction || "none"}\n` +
-          `keys 1-8 preview: 1👍 2👎 3🎈 4🎉 5🎆 6🌧️ 7❤️ 8🤘`;
-        const progress = Number.isFinite(st.progress) ? clamp(st.progress, 0, 1) : 0;
-        holdBar.style.width = `${Math.round(progress * 100)}%`;
-      }
-    }
-    if (st.enabled === false) return;
-    if (typeof st.trigger_id !== "number" || !Number.isFinite(st.trigger_id)) return;
-    const tid = st.trigger_id;
-    const anchor = framedMode && st.framed_anchor ? st.framed_anchor : st.anchor;
-    if (lastTriggerId === -1 || tid < lastTriggerId) {
-      lastTriggerId = tid;
-      if (st.active && st.reaction && st.reaction !== "none") {
-        triggerEffect(st.reaction, anchor);
-      }
-      return;
-    }
-    if (tid > lastTriggerId) {
-      lastTriggerId = tid;
-      if (st.active && st.reaction && st.reaction !== "none") {
-        triggerEffect(st.reaction, anchor);
-      }
-    }
-  }
-
-  function disconnect() {
-    connGen += 1;
-    if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
-    if (es) { es.close(); es = null; }
-  }
-
-  function connect() {
-    if (destroyed || document.hidden) return;
-    disconnect();
-    const myGen = connGen;
-    const src = new EventSource("/api/reactions/events");
-    es = src;
-    src.onopen = () => {
-      if (myGen !== connGen || destroyed || es !== src) { src.close(); return; }
-      retryDelayMs = 500;
-      loadArt();
-    };
-    src.onmessage = (ev) => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      try { applyState(JSON.parse(ev.data)); } catch {}
-    };
-    src.onerror = () => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      src.close();
-      es = null;
-      if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
-      const delay = retryDelayMs;
-      retryDelayMs = Math.min(5000, retryDelayMs * 2);
-      retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
-    };
-  }
-
-  window.addEventListener("online", () => {
-    if (destroyed || document.hidden) return;
-    retryDelayMs = 500;
-    if (!es) connect();
-  });
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      stopLoop();
-      clearEffects();
-      disconnect();
-    } else {
-      retryDelayMs = 500;
-      resize();
-      connect();
-      startLoop();
-    }
-  });
-
-  window.addEventListener("pagehide", (ev) => {
-    if (!ev || !ev.persisted) destroyed = true;
-    stopLoop();
-    if (ev && ev.persisted) {
-      clearEffects();
-    }
-    disconnect();
-  });
-  window.addEventListener("pageshow", (ev) => {
-    if (ev && ev.persisted && !destroyed && !document.hidden) {
-      retryDelayMs = 500;
-      resize();
-      connect();
-      startLoop();
-    }
-  });
-
-  if (debugMode) {
-    const PREVIEW = ["thumbs_up", "thumbs_down", "balloons", "confetti", "fireworks", "rain", "hearts", "lasers"];
-    window.addEventListener("keydown", (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key >= "1" && e.key <= "8") {
-        triggerEffect(PREVIEW[Number(e.key) - 1], { x: 0.5, y: 0.5 });
-      }
-    });
-  }
-
-  connect();
-})();
-</script>
-</body>
-</html>
-)HTML";
-
-} // namespace ofe
+  return { EFFECTS, reactionShapes, fillShapes };
+}

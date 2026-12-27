@@ -10,8 +10,8 @@ Build, test, audit, and package self-contained Linux release artifacts.
 
 Environment variables:
   TARGET_ARCH       Target architecture: amd64 or arm64 (default: host arch)
-  SMARTCAM_VERSION  Release version string (default: project VERSION from CMakeLists.txt)
-  BUILD_DIR         CMake build directory (default: <repo>/build)
+  SMARTCAM_VERSION  Release version string (default: project VERSION from CMakeLists.txt + "-dev")
+  BUILD_DIR         CMake build directory (default: <repo>/build-package)
   DIST_DIR          Output directory for release artifacts (default: <repo>/dist)
 EOF
 }
@@ -27,7 +27,7 @@ fi
 
 CALLER_PWD="${PWD}"
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${BUILD_DIR-${ROOT_DIR}/build}"
+BUILD_DIR="${BUILD_DIR-${ROOT_DIR}/build-package}"
 DIST_DIR="${DIST_DIR-${ROOT_DIR}/dist}"
 
 canonicalize_dir_var() {
@@ -91,7 +91,7 @@ esac
 if [[ -n "${SMARTCAM_VERSION:-}" ]]; then
     VERSION="${SMARTCAM_VERSION}"
 else
-    VERSION="$(awk -F'VERSION ' '/project\(obs-smartcam VERSION/ { split($2, a, " "); print a[1]; exit }' "${ROOT_DIR}/CMakeLists.txt")"
+    VERSION="$(awk -F'VERSION ' '/project\(obs-smartcam VERSION/ { split($2, a, " "); print a[1]; exit }' "${ROOT_DIR}/CMakeLists.txt")-dev"
 fi
 VERSION="${VERSION#[vV]}"
 VERSION_REGEX='^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
@@ -276,8 +276,11 @@ echo "==> Hardening audit passed: NX GNU_STACK (RW), PIE, Full RELRO, no RPATH/R
 echo "==> Auditing version & embedded models metadata (${STAGED_BIN})"
 VER_OUT="$("${STAGED_BIN}" --version)"
 echo "${VER_OUT}"
-if [[ "${VER_OUT}" != "obs-smartcam ${VERSION} ("*"8 embedded models)" ]]; then
-    echo "ERROR: Expected 'obs-smartcam ${VERSION} (*8 embedded models)' in --version output, got: ${VER_OUT}" >&2
+# Count the model list itself: the binary must not be the only source of the number.
+MODEL_COUNT="$(awk '/set\(MODEL_NAMES/ { list = 1; next } list && /\)/ { exit } list { n += NF } END { print n + 0 }' "${ROOT_DIR}/cmake/embed_models.cmake")"
+EXPECTED_VER_OUT="obs-smartcam ${VERSION} (self-contained, ${MODEL_COUNT} embedded models)"
+if [[ "${VER_OUT}" != "${EXPECTED_VER_OUT}" ]]; then
+    echo "ERROR: Expected '${EXPECTED_VER_OUT}' in --version output, got: ${VER_OUT}" >&2
     exit 1
 fi
 
@@ -296,7 +299,7 @@ chmod 0644 -- "${STAGE_DIR}/${PKG_BASE}/THIRD_PARTY_NOTICES.md"
 cat > "${STAGE_DIR}/${PKG_BASE}/README.txt" <<EOF
 obs-smartcam v${VERSION} (Linux ${ARCH} self-contained single binary)
 ====================================================================
-This single executable embeds all 8 ncnn AI models directly in read-only memory
+This single executable embeds all ncnn AI models directly in read-only memory
 (SCRFD_10G_KPS, SCRFD_2.5G_KPS, RetinaFace_mobile320, MediaPipe BlazePalm +
 21-pt Hand Landmarks, EmotiEffLib enet_b0_8_best_vgaf, mbf_va_mtl, and PP-HumanSeg) plus
 static ncnn (Vulkan GPU + CPU fallback), static libturbojpeg, and built-in

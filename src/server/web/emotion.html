@@ -1,12 +1,4 @@
-#pragma once
-
-#include <string_view>
-
-namespace ofe {
-
-// Emotion overlay page (/emotion, /): animated flat faces drawn on a canvas.
-// The art comes from /emoji/art.json. Supports ?track=1&framed=1&mirror=1, ?label=1, ?style=unicode, ?debug=1.
-inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -127,6 +119,8 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
 <div id="debug-bar"></div>
 <script>
 (() => {
+  // @include live_events.js
+
   const params = new URLSearchParams(window.location.search);
   const trackMode = params.get("track") === "1";
   const framedMode = params.get("framed") === "1";
@@ -154,8 +148,8 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
   // --face covers the face and the margin around it, where tears and steam go.
   function resize() {
     const target = trackMode
-      ? Math.min(330, Math.max(120, window.innerWidth * 0.2))
-      : Math.min(700, Math.min(window.innerWidth, window.innerHeight) * 0.85);
+      ? Math.min(165, Math.max(60, window.innerWidth * 0.1))
+      : Math.min(350, Math.min(window.innerWidth, window.innerHeight) * 0.425);
     badge.style.setProperty("--face", `${Math.round(target)}px`);
     faceCanvas.width = faceCanvas.height = Math.round(target * Math.min(2, window.devicePixelRatio || 1));
   }
@@ -179,12 +173,7 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
   };
 
   let currentEmotion = "";
-  let es = null;
-  let connGen = 0;
-  let retryTimer = null;
-  let retryDelayMs = 500;
   let positionRafId = null;
-  let destroyed = false;
   let previewUntil = 0; // debug keys pause live updates for a while
 
   function cancelPositionRaf() {
@@ -331,7 +320,7 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
   const clockOffset = Math.floor(Math.random() * 1e9); // a different show on every load
 
   function loadArt() {
-    if (unicodeMode || art || artLoading || destroyed) return;
+    if (unicodeMode || art || artLoading || pageClosed) return;
     artLoading = true;
     fetch("/emoji/art.json", { cache: "no-cache" })
       .then((resp) => (resp.ok ? resp.json() : null))
@@ -445,10 +434,10 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
       if (!badge.classList.contains("positioned") && positionRafId === null) {
         positionRafId = requestAnimationFrame(() => {
           positionRafId = null;
-          if (destroyed || document.hidden || !badge.classList.contains("visible")) return;
+          if (!pageActive() || !badge.classList.contains("visible")) return;
           positionRafId = requestAnimationFrame(() => {
             positionRafId = null;
-            if (!destroyed && !document.hidden && badge.classList.contains("visible")) {
+            if (pageActive() && badge.classList.contains("visible")) {
               badge.classList.add("positioned");
             }
           });
@@ -459,79 +448,21 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
     badge.classList.add("visible");
   }
 
-  function disconnect() {
-    connGen += 1;
-    if (retryTimer !== null) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-    if (es) {
-      es.close();
-      es = null;
-    }
-  }
+  const events = createEventStream("/api/emotion/events", {
+    onOpen: loadArt,
+    onState(st) {
+      if (performance.now() >= previewUntil) applyState(st);
+    },
+    onError: hideBadge
+  });
 
-  function connect() {
-    if (destroyed || document.hidden) return;
-    disconnect();
-    const myGen = connGen;
-    const src = new EventSource("/api/emotion/events");
-    es = src;
-
-    src.onopen = () => {
-      if (myGen !== connGen || destroyed || es !== src) { src.close(); return; }
-      retryDelayMs = 500;
-      loadArt();
-    };
-    src.onmessage = (ev) => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      if (performance.now() < previewUntil) return;
-      try { applyState(JSON.parse(ev.data)); } catch {}
-    };
-    src.onerror = () => {
-      if (myGen !== connGen || destroyed || es !== src) return;
-      src.close();
-      es = null;
+  watchPage({
+    start: events.connect,
+    stop() {
       hideBadge();
-      if (retryTimer !== null) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
-      }
-      const delay = retryDelayMs;
-      retryDelayMs = Math.min(5000, retryDelayMs * 2);
-      retryTimer = setTimeout(() => {
-        retryTimer = null;
-        connect();
-      }, delay);
-    };
-  }
-
-  window.addEventListener("online", () => {
-    if (destroyed || document.hidden) return;
-    retryDelayMs = 500;
-    if (!es) connect();
-  });
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      hideBadge();
-      disconnect();
-    } else {
-      retryDelayMs = 500;
-      connect();
-    }
-  });
-
-  window.addEventListener("pagehide", (ev) => {
-    if (!ev || !ev.persisted) destroyed = true;
-    hideBadge();
-    disconnect();
-  });
-  window.addEventListener("pageshow", (ev) => {
-    if (ev && ev.persisted && !destroyed && !document.hidden) {
-      retryDelayMs = 500;
-      connect();
-    }
+      events.disconnect();
+    },
+    online: events.retryNow
   });
 
   if (debugMode) {
@@ -559,11 +490,8 @@ inline constexpr std::string_view kEmotionPageHtml = R"HTML(<!doctype html>
     });
   }
 
-  connect();
+  events.connect();
 })();
 </script>
 </body>
 </html>
-)HTML";
-
-} // namespace ofe

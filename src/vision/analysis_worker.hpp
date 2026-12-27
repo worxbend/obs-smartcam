@@ -1,6 +1,6 @@
 #pragma once
 
-#include "capture/v4l2_camera.hpp"
+#include "features/frame.hpp"
 #include "features/vision_types.hpp"
 
 #include <condition_variable>
@@ -17,13 +17,6 @@
 #include <vector>
 
 namespace ofe {
-
-struct PixelRoi {
-    int x1 = 0;
-    int y1 = 0;
-    int x2 = 0;
-    int y2 = 0;
-};
 
 // What to run on one frame. Emotion needs a face region, so it is skipped without one.
 struct AnalysisRequest {

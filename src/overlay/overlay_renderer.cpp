@@ -67,11 +67,15 @@ bool OverlayRenderer::emoji_visible(int64_t now_ms) const {
     return emoji_.shown || (emoji_.ever_shown && now_ms - emoji_.changed_ms < kEmojiFadeMs);
 }
 
-bool OverlayRenderer::visible(int64_t now_ms) const {
+bool OverlayRenderer::animating(int64_t now_ms) const {
     std::lock_guard<std::mutex> lk(mu_);
     return emoji_visible(now_ms) || std::any_of(effects_.begin(), effects_.end(), [&](const Effect& fx) {
         return now_ms - fx.start_ms < reaction_duration_ms(fx.kind);
     });
+}
+
+bool OverlayRenderer::visible(int64_t now_ms) const {
+    return !cfg_.watermark.shapes.empty() || animating(now_ms);
 }
 
 void OverlayRenderer::draw(uint8_t* rgb, int width, int height, int64_t now_ms) {
@@ -85,6 +89,7 @@ void OverlayRenderer::draw(uint8_t* rgb, int width, int height, int64_t now_ms) 
         emoji = emoji_;
         show_emoji = emoji_visible(now_ms);
     }
+    draw_watermark(rgb, width, height, cfg_.watermark); // below the rest, as in the browser
     if (show_emoji) draw_emoji(rgb, width, height, emoji, now_ms);
 
     std::erase_if(effects, [&](const Effect& fx) { return now_ms - fx.start_ms >= reaction_duration_ms(fx.kind); });
@@ -101,7 +106,7 @@ void OverlayRenderer::draw(uint8_t* rgb, int width, int height, int64_t now_ms) 
 void OverlayRenderer::draw_emoji(uint8_t* rgb, int width, int height, const Emoji& e, int64_t now_ms) const {
     const int64_t age = std::max<int64_t>(0, now_ms - e.changed_ms);
     const double shrink = e.shown ? 1.0 : std::max(0.0, 1.0 - static_cast<double>(age) / static_cast<double>(kEmojiFadeMs));
-    const double size = 0.25 * std::min(width, height);
+    const double size = 0.125 * std::min(width, height);
     // Keep the whole face inside the frame, even when it is near an edge.
     const auto fit = [&](float at, int length) {
         const double room = std::min(length / 2.0, size * (0.5 + kFaceMargin / 200.0));

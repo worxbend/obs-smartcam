@@ -1,11 +1,7 @@
 #include "server/obs_server.hpp"
 #include "server/socket_io.hpp"
-#include "server/web/camera_page.hpp"
+#include "server/web_pages.hpp"
 #include "overlay/flat_face.hpp"
-#include "server/web/emotion_page.hpp"
-#include "server/web/all_page.hpp"
-#include "server/web/mask_page.hpp"
-#include "server/web/reactions_page.hpp"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -325,94 +321,104 @@ void ObsServer::accept_loop() {
     auto last_maintenance = std::chrono::steady_clock::now();
     bool poll_wake_fd = (wake_fd_ >= 0);
 
-    auto prune_sse = [](SseChannel& ch) {
-        try {
-            ch.prune_disconnected();
-        } catch (const std::bad_alloc&) {
-        }
-    };
-    auto run_maintenance = [&]() {
-        try {
-            mjpeg_.reap_finished();
-        } catch (const std::bad_alloc&) {
-        }
-        prune_sse(emotion_sse_);
-        prune_sse(framing_sse_);
-        prune_sse(reaction_sse_);
-    };
-
     while (running_.load(std::memory_order_acquire)) {
         const auto now = std::chrono::steady_clock::now();
         if (now - last_maintenance >= std::chrono::milliseconds(150)) {
             run_maintenance();
             last_maintenance = now;
         }
+        if (!wait_for_client(poll_wake_fd)) {
+            continue;
+        }
+        ScopedFd client = accept_client();
+        if (client.valid()) {
+            enqueue_client(std::move(client));
+        }
+    }
+}
 
-        pollfd pfds[2]{};
-        pfds[0].fd = listen_fd_;
-        pfds[0].events = POLLIN;
-        nfds_t nfds = 1;
-        if (poll_wake_fd && wake_fd_ >= 0) {
-            pfds[1].fd = wake_fd_;
-            pfds[1].events = POLLIN;
-            nfds = 2;
-        }
-
-        const int pr = ::poll(pfds, nfds, 150);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            if (!running_.load(std::memory_order_acquire)) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            continue;
-        }
-        if (pr == 0) {
-            continue;
-        }
-        if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
-            if (!running_.load(std::memory_order_acquire)) break;
-            if (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                poll_wake_fd = false;
-            }
-        }
-        if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-            if (!running_.load(std::memory_order_acquire)) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            continue;
-        }
-        if (!(pfds[0].revents & POLLIN)) {
-            continue;
-        }
-
-        sockaddr_in cli{};
-        socklen_t len = sizeof(cli);
-        const int cfd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&cli), &len, SOCK_CLOEXEC);
-        if (cfd < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
-                continue;
-            }
-            if (errno == EMFILE || errno == ENFILE) {
-                run_maintenance();
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            } else {
-                if (!running_.load(std::memory_order_acquire)) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-            continue;
-        }
-        ScopedFd accepted_fd(cfd);
-
-        bool queued = false;
+void ObsServer::run_maintenance() {
+    auto prune_sse = [](SseChannel& ch) {
         try {
-            std::lock_guard<std::mutex> lk(http_queue_mu_);
-            if (!http_stopping_ && http_client_queue_.size() < kMaxPendingHttpClients) {
-                http_client_queue_.push_back(std::move(accepted_fd));
-                queued = true;
-            }
-        } catch (const std::bad_alloc&) {
+            ch.prune_disconnected();
+        } catch (const std::exception& e) {
+            log_first_request_error(e);
         }
-        if (queued) {
-            http_queue_cv_.notify_one();
+    };
+    try {
+        mjpeg_.reap_finished();
+    } catch (const std::exception& e) {
+        log_first_request_error(e);
+    }
+    prune_sse(emotion_sse_);
+    prune_sse(framing_sse_);
+    prune_sse(reaction_sse_);
+}
+
+bool ObsServer::wait_for_client(bool& poll_wake_fd) const {
+    pollfd pfds[2]{};
+    pfds[0].fd = listen_fd_;
+    pfds[0].events = POLLIN;
+    nfds_t nfds = 1;
+    if (poll_wake_fd && wake_fd_ >= 0) {
+        pfds[1].fd = wake_fd_;
+        pfds[1].events = POLLIN;
+        nfds = 2;
+    }
+
+    const int pr = ::poll(pfds, nfds, 150);
+    if (pr < 0) {
+        if (errno == EINTR) return false;
+        if (!running_.load(std::memory_order_acquire)) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return false;
+    }
+    if (pr == 0) {
+        return false;
+    }
+    if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
+        if (!running_.load(std::memory_order_acquire)) return false;
+        if (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            poll_wake_fd = false;
         }
+    }
+    if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        if (!running_.load(std::memory_order_acquire)) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return false;
+    }
+    return (pfds[0].revents & POLLIN) != 0;
+}
+
+ScopedFd ObsServer::accept_client() {
+    sockaddr_in cli{};
+    socklen_t len = sizeof(cli);
+    ScopedFd client(::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&cli), &len, SOCK_CLOEXEC));
+    if (client.valid() || errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
+        return client;
+    }
+    if (errno == EMFILE || errno == ENFILE) {
+        run_maintenance(); // may close connections that ended
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    } else if (running_.load(std::memory_order_acquire)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return client;
+}
+
+void ObsServer::enqueue_client(ScopedFd client) {
+    bool queued = false;
+    try {
+        std::lock_guard<std::mutex> lk(http_queue_mu_);
+        if (!http_stopping_ && http_client_queue_.size() < kMaxPendingHttpClients) {
+            http_client_queue_.push_back(std::move(client));
+            queued = true;
+        }
+    } catch (const std::exception& e) {
+        log_first_request_error(e);
+    }
+    if (queued) {
+        http_queue_cv_.notify_one();
     }
 }
 
@@ -436,7 +442,8 @@ void ObsServer::http_worker_loop() {
 
         try {
             handle_client(std::move(client_fd));
-        } catch (const std::bad_alloc&) {
+        } catch (const std::exception& e) {
+            log_first_request_error(e);
         }
     }
 }
@@ -445,11 +452,9 @@ ObsServer::HttpReadStatus ObsServer::read_http_request(int client_fd, std::strin
     out.clear();
     out.reserve(1024);
 
-    constexpr auto kFirstByteTimeout = std::chrono::milliseconds(500);
-    constexpr auto kTotalTimeout = std::chrono::milliseconds(2000);
     const auto start = std::chrono::steady_clock::now();
-    const auto first_byte_deadline = start + kFirstByteTimeout;
-    const auto total_deadline = start + kTotalTimeout;
+    const auto first_byte_deadline = start + cfg_.first_byte_timeout;
+    const auto total_deadline = start + cfg_.request_timeout;
 
     char chunk[1024];
     while (running_.load(std::memory_order_acquire)) {
@@ -569,15 +574,15 @@ ObsServer::RouteOutcome ObsServer::handle_page_route(int fd, const HttpRequestCo
     std::string_view html;
     std::string_view security = kPageSecurityHeaders;
     if (target == "/emotion" || target == "/emotion.html" || target == "/" || target == "/index.html") {
-        html = kEmotionPageHtml;
+        html = emotion_page_html();
     } else if (target == "/camera" || target == "/frame" || target == "/cam" || target == "/camera.html") {
-        html = kCameraPageHtml;
+        html = camera_page_html();
     } else if (target == "/reactions" || target == "/reactions.html") {
-        html = kReactionsPageHtml;
+        html = reactions_page_html();
     } else if (target == "/mask" || target == "/mask.html") {
-        html = kMaskPageHtml;
+        html = mask_page_html();
     } else if (target == "/all") {
-        html = kAllPageHtml;
+        html = all_page_html();
         security = kFramingPageSecurityHeaders;
     } else {
         return RouteOutcome::NotMatched;
@@ -657,7 +662,7 @@ ObsServer::RouteOutcome ObsServer::handle_snapshot_route(int fd, const HttpReque
         return RouteOutcome::Responded;
     }
 
-    const auto jpg = mjpeg_.wait_snapshot();
+    const auto jpg = mjpeg_.wait_snapshot(cfg_.snapshot_timeout);
     if (!running_.load(std::memory_order_acquire)) {
         return RouteOutcome::Responded;
     }
@@ -819,10 +824,16 @@ ObsServer::RouteOutcome ObsServer::handle_control_api_route(int fd, const HttpRe
         const std::string_view name = name_param.value_or(std::string_view{});
         ReactionKind rk = ReactionKind::None;
         if (!parse_reaction_name(name, rk)) {
+            std::string body = R"({"ok":false,"error":"invalid_reaction","valid":[)";
+            for (const std::string_view id : reaction_ids()) {
+                if (body.back() != '[') body += ',';
+                body.append("\"").append(id).append("\"");
+            }
+            body += "]}";
             send_http_response(
                 fd, {.status = "400 Bad Request",
                      .content_type = "application/json",
-                     .body = R"({"ok":false,"error":"invalid_reaction","valid":["thumbs_up","thumbs_down","balloons","confetti","fireworks","rain","hearts","lasers"]})",
+                     .body = body,
                      .origin = req.cors_origin,
                      .extra_headers = kCorpSameSite});
             return RouteOutcome::Responded;
@@ -867,6 +878,23 @@ ObsServer::RouteOutcome ObsServer::handle_emoji_route(int fd, const HttpRequestC
                             .body = svg,
                             .origin = req.cors_origin,
                             .extra_headers = kSvgSecurityHeaders,
+                            .head_only = req.is_head});
+    return RouteOutcome::Responded;
+}
+
+ObsServer::RouteOutcome ObsServer::handle_watermark_route(int fd, const HttpRequestContext& req) const {
+    if (req.line.target != "/watermark.svg") return RouteOutcome::NotMatched;
+    if (!req.is_get && !req.is_head) {
+        send_method_not_allowed(fd, "GET, HEAD", req.cors_origin, req.is_head);
+        return RouteOutcome::Responded;
+    }
+    // Other sites must not learn the distribution from the size of the picture.
+    static const std::string headers = std::string(kSvgSecurityHeaders) + std::string(kCorpSameSite);
+    send_http_response(fd, {.status = "200 OK",
+                            .content_type = "image/svg+xml; charset=utf-8",
+                            .body = cfg_.watermark_svg.empty() ? emotion_svg("") : std::string_view(cfg_.watermark_svg),
+                            .origin = req.cors_origin,
+                            .extra_headers = headers,
                             .head_only = req.is_head});
     return RouteOutcome::Responded;
 }
@@ -940,6 +968,7 @@ void ObsServer::handle_client(ScopedFd fd) {
     if (dispatch(handle_snapshot_route(fd.get(), req))) return;
     if (dispatch(handle_api_route(fd.get(), req))) return;
     if (dispatch(handle_emoji_route(fd.get(), req))) return;
+    if (dispatch(handle_watermark_route(fd.get(), req))) return;
 
     send_http_response(fd.get(), {.status = "404 Not Found",
                                   .content_type = "text/plain",

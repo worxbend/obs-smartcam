@@ -30,8 +30,8 @@ void install_signal_handlers() {
     ::sigaction(SIGTERM, &sa, nullptr);
 }
 
-bool is_scrfd_detector(const ofe::FaceDetector& detector) {
-    return detector.model_name() != "RetinaFace_mobile320";
+bool is_scrfd_detector(const FaceDetector& detector) {
+    return detector.kind() != FaceModelKind::RetinaFace320;
 }
 
 } // namespace ofe

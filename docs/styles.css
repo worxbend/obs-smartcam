@@ -672,17 +672,6 @@ code, pre {
   overflow: hidden;
 }
 
-.emotion-aura {
-  position: absolute;
-  width: 220px;
-  height: 220px;
-  border-radius: 50%;
-  filter: blur(42px);
-  opacity: 0.42;
-  pointer-events: none;
-  transition: background 280ms ease, opacity 240ms ease;
-}
-
 .emotion-hero-img {
   position: relative;
   z-index: 2;

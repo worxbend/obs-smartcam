@@ -44,13 +44,13 @@ private:
 };
 
 struct LoadedModels {
-    std::unique_ptr<ofe::FaceDetector> detector;
-    std::unique_ptr<ofe::EmotionClassifier> classifier;
-    std::unique_ptr<ofe::HandDetector> hand_detector;
-    std::unique_ptr<ofe::BackgroundRemover> background_remover;
+    std::unique_ptr<FaceDetector> detector;
+    std::unique_ptr<EmotionClassifier> classifier;
+    std::unique_ptr<HandDetector> hand_detector;
+    std::unique_ptr<BackgroundRemover> background_remover;
     bool reactions_active = false;
 };
 
-bool is_scrfd_detector(const ofe::FaceDetector& detector);
+bool is_scrfd_detector(const FaceDetector& detector);
 
 } // namespace ofe

@@ -1,0 +1,2 @@
+# Requests as they arrive, with CRLF
+tests/fuzz/corpus/** -text

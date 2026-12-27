@@ -21,8 +21,8 @@ void set_emotion(EmotionState& state, int index, float confidence) {
 } // namespace
 
 EmotionTrigger::EmotionTrigger(const TriggerConfig& cfg) : cfg_(cfg) {
-    cfg_.threshold = clamp_finite(cfg_.threshold, 0.01f, 0.99f, 0.65f);
-    cfg_.hysteresis = clamp_finite(cfg_.hysteresis, 0.0f, cfg_.threshold * 0.9f, 0.10f);
+    cfg_.threshold = clamp_finite(cfg_.threshold, TriggerConfig::kMinThreshold, TriggerConfig::kMaxThreshold, 0.65f);
+    cfg_.hysteresis = clamp_finite(cfg_.hysteresis, 0.0f, cfg_.threshold * TriggerConfig::kMaxHysteresisShare, 0.10f);
     cfg_.smooth_alpha = clamp_finite(cfg_.smooth_alpha, 0.0f, 0.95f, 0.45f);
     cfg_.hold_ms = std::clamp<int64_t>(cfg_.hold_ms, 0, 600000);
 }
@@ -145,7 +145,7 @@ void EmotionTrigger::clear_active() {
 }
 
 NeutralCalibrator::NeutralCalibrator(int64_t duration_ms, float neutral_bias)
-    : duration_ms_(std::clamp<int64_t>(duration_ms, 200, 60000)),
+    : duration_ms_(std::clamp<int64_t>(duration_ms, kMinDurationMs, 60000)),
       neutral_bias_(clamp_finite(neutral_bias, 0.0f, 6.0f, 2.5f)) {}
 
 void NeutralCalibrator::start(int64_t now_ms) {
@@ -312,22 +312,13 @@ bool parse_emotion_list(const std::string& csv, std::array<bool, kNumEmotions>& 
     return true;
 }
 
-void compute_emotion_roi(const FaceBox& f, bool is_scrfd, int frame_w, int frame_h,
-                         int& rx1, int& ry1, int& rx2, int& ry2) {
+PixelRoi compute_emotion_roi(const FaceBox& f, bool is_scrfd, int frame_w, int frame_h) {
     if (frame_w <= 0 || frame_h <= 0) {
-        rx1 = 0;
-        ry1 = 0;
-        rx2 = 0;
-        ry2 = 0;
-        return;
+        return {};
     }
     if (!std::isfinite(f.x1) || !std::isfinite(f.y1) ||
         !std::isfinite(f.x2) || !std::isfinite(f.y2)) {
-        rx1 = 0;
-        ry1 = 0;
-        rx2 = frame_w;
-        ry2 = frame_h;
-        return;
+        return {0, 0, frame_w, frame_h};
     }
     float x1 = f.x1;
     float y1 = f.y1;
@@ -351,10 +342,12 @@ void compute_emotion_roi(const FaceBox& f, bool is_scrfd, int frame_w, int frame
     const float clamped_x2 = clamp_finite(x2, 0.0f, fw, fw);
     const float clamped_y2 = clamp_finite(y2, 0.0f, fh, fh);
 
-    rx1 = std::clamp(static_cast<int>(std::lround(clamped_x1)), 0, frame_w - 1);
-    ry1 = std::clamp(static_cast<int>(std::lround(clamped_y1)), 0, frame_h - 1);
-    rx2 = std::clamp(static_cast<int>(std::lround(clamped_x2)), rx1 + 1, frame_w);
-    ry2 = std::clamp(static_cast<int>(std::lround(clamped_y2)), ry1 + 1, frame_h);
+    PixelRoi roi;
+    roi.x1 = std::clamp(static_cast<int>(std::lround(clamped_x1)), 0, frame_w - 1);
+    roi.y1 = std::clamp(static_cast<int>(std::lround(clamped_y1)), 0, frame_h - 1);
+    roi.x2 = std::clamp(static_cast<int>(std::lround(clamped_x2)), roi.x1 + 1, frame_w);
+    roi.y2 = std::clamp(static_cast<int>(std::lround(clamped_y2)), roi.y1 + 1, frame_h);
+    return roi;
 }
 
 } // namespace ofe

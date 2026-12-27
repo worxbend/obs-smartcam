@@ -21,8 +21,157 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # The build needs this job, so it must run for every event: skip steps, never the job.
+  checks:
+    name: Check scripts & release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check_release.sh looks for the commit in the history of main
+
+      - name: Check release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/check_release.sh "${TAG}"
+
+      - name: Validate scripts
+        run: |
+          shellcheck scripts/*.sh
+          python3 -m py_compile scripts/bench.py
+
+      - name: Check overlay page JavaScript
+        run: ./scripts/check_web_js.sh
+
+  # Nothing waits for this job, so it cannot stop a release. Tags are skipped: the commit was checked on main.
+  lint:
+    name: Lint C++
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check_format.sh compares with an earlier commit
+
+      - name: Install LLVM 18 tools & headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-format-18 clang-tidy-18 cmake ninja-build pkg-config libturbojpeg0-dev
+
+      # Configuring is enough, nothing is built. CMake fetches ncnn and checks its SHA-256.
+      - name: Run clang-tidy
+        run: |
+          cmake -S . -B build-lint -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSMARTCAM_EMBED_MODELS=OFF
+          git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy-18 -p build-lint --quiet
+
+      # Advice only: line breaks chosen by hand are sometimes better than what clang-format wants.
+      - name: Check the format of changed lines
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          LLVM_SUFFIX: "-18"
+        run: ./scripts/check_format.sh ${BASE:+"${BASE}"}
+
+  # Like lint: nothing waits for this job.
+  fuzz:
+    name: Fuzz the HTTP parser & MJPEG replay
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Clang 18
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev cmake ninja-build
+
+      - name: Build the fuzzers
+        run: |
+          cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DSMARTCAM_FUZZERS=ON \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
+          cmake --build build-fuzz
+
+      # A crash is a real defect. Its input is uploaded, to become a unit test.
+      - name: Fuzz each for 60 seconds
+        run: |
+          mkdir -p new/http new/mjpeg crashes
+          STATUS=0
+          build-fuzz/tests/fuzz/http_protocol_fuzz -max_total_time=60 -artifact_prefix=crashes/http- \
+            new/http tests/fuzz/corpus/http || STATUS=1
+          build-fuzz/tests/fuzz/mjpeg_replay_fuzz -max_total_time=60 -artifact_prefix=crashes/mjpeg- \
+            -seed_inputs=models/test.jpg new/mjpeg || STATUS=1
+          exit "${STATUS}"
+
+      - name: Upload the inputs that crash
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crashes
+          path: crashes/
+          if-no-files-found: ignore
+
+  # Reports only: it has no threshold, and nothing waits for it. Cameras and GPUs cannot be covered here.
+  coverage:
+    name: Report test coverage
+    if: github.event_name != 'pull_request' && github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies & gcovr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config libturbojpeg0-dev ccache gcovr
+
+      - name: Cache ccache (coverage)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-v1-coverage-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'src/**', 'tests/**') }}
+          restore-keys: |
+            ccache-v1-coverage-
+
+      # CMake fetches ncnn and checks its SHA-256.
+      - name: Build & run the tests
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S . -B build-coverage -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSMARTCAM_COVERAGE=ON
+          cmake --build build-coverage -j"$(nproc)"
+          ctest --test-dir build-coverage --output-on-failure --no-tests=error
+
+      - name: Write the summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Lines of src/ that the tests run'
+            echo '```'
+            gcovr --root . --filter src/ build-coverage
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   build:
     name: Build & Verify (linux-${{ matrix.arch }})
+    needs: checks
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -65,7 +214,6 @@ jobs:
             ccache \
             dpkg-dev \
             file \
-            shellcheck \
             unzip \
             curl
 
@@ -97,15 +245,6 @@ jobs:
           restore-keys: |
             ccache-v1-${{ matrix.arch }}-
 
-      - name: Validate packaging script syntax
-        run: |
-          bash -n scripts/package.sh
-          shellcheck scripts/*.sh
-          python3 -m py_compile scripts/bench.py
-
-      - name: Check overlay page JavaScript
-        run: ./scripts/check_web_js.sh
-
       - name: Build, test, and package self-contained artifacts
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -118,11 +257,6 @@ jobs:
           if [[ -n "${VERSION_OVERRIDE}" ]]; then
             export SMARTCAM_VERSION="${VERSION_OVERRIDE}"
           elif [[ "${REF_TYPE}" == "tag" ]]; then
-            TAG_REGEX='^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
-            if [[ ! "${REF_NAME}" =~ ${TAG_REGEX} ]]; then
-              echo "ERROR: Invalid release tag '${REF_NAME}' (must match ${TAG_REGEX})" >&2
-              exit 1
-            fi
             export SMARTCAM_VERSION="${REF_NAME}"
           fi
           bash ./scripts/package.sh
@@ -136,6 +270,7 @@ jobs:
           cmake -S . -B build-asan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DSMARTCAM_SANITIZERS=ON \
+            -DSMARTCAM_REQUIRE_NODE=ON \
             -DSMARTCAM_EMBED_MODELS=ON \
             -DSMARTCAM_STATIC_TURBOJPEG=ON
           JOBS="$(nproc)"
@@ -147,6 +282,7 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
+          # This covers the whole app too (live_app_test, live_session_test), so it builds ncnn, without TSan.
           # GCC 12 ships libtsan2, avoiding GCC 11 libtsan0's glibc 2.35 pthread_mutex_unlock interception bug on Ubuntu 22.04.
           cmake -S . -B build-tsan -G Ninja \
             -DCMAKE_C_COMPILER=gcc-12 \
@@ -190,7 +326,8 @@ jobs:
           echo "--- Headless CLI & embedded model inference tests (isolated CWD) ---"
           VER_OUT="$(cd "${EMPTY_DIR}" && env -u DISPLAY -u WAYLAND_DISPLAY ./obs-smartcam --version)"
           echo "${VER_OUT}"
-          [[ "${VER_OUT}" == *"self-contained, 8 embedded models"* ]]
+          # package.sh already compared the exact count with the model list.
+          [[ "${VER_OUT}" =~ \(self-contained,\ [1-9][0-9]*\ embedded\ models\)$ ]]
 
           HELP_OUT="$(cd "${EMPTY_DIR}" && env -u DISPLAY -u WAYLAND_DISPLAY ./obs-smartcam --help)"
           printf '%s\n' "${HELP_OUT}" | sed -n '1,6p'
@@ -271,11 +408,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          TAG_REGEX='^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
-          if [[ ! "${TAG}" =~ ${TAG_REGEX} ]]; then
-            echo "ERROR: Invalid release tag '${TAG}' (must match ${TAG_REGEX})" >&2
-            exit 1
-          fi
           VERSION="${TAG#v}"
 
           cd release-assets
@@ -330,11 +462,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          TAG_REGEX='^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
-          if [[ ! "${TAG}" =~ ${TAG_REGEX} ]]; then
-            echo "ERROR: Invalid release tag '${TAG}' (must match ${TAG_REGEX})" >&2
-            exit 1
-          fi
           VERSION="${TAG#v}"
           AMD64_BIN_SZ="$(du -h release-assets/obs-smartcam-linux-amd64 | awk '{print $1}')"
           ARM64_BIN_SZ="$(du -h release-assets/obs-smartcam-linux-arm64 | awk '{print $1}')"
@@ -352,7 +479,7 @@ jobs:
           cat > release-body.md <<EOF
           ## 🎥 obs-smartcam \`${TAG}\` — Self-Contained Linux AI Webcam Studio
 
-          Every binary in this release is a **100% self-contained single executable** — built on **Ubuntu 22.04** (\`glibc >= 2.35\`) with **zero non-glibc shared libraries**, static **ncnn + Vulkan GPU** (automatic CPU fallback), static **libturbojpeg**, built-in pthread OpenMP, and **all 8 AI models embedded directly in demand-paged \`.rodata\`** (\`scrfd_10g_kps\`, \`scrfd_2.5g_kps\`, \`RetinaFace_mobile320\`, MediaPipe \`palm_full\` + \`hand_full\`, \`enet_b0_8_best_vgaf\`, \`mbf_va_mtl\`, and \`pphumanseg\`).
+          Every binary in this release is a **100% self-contained single executable** — built on **Ubuntu 22.04** (\`glibc >= 2.35\`) with **zero non-glibc shared libraries**, static **ncnn + Vulkan GPU** (automatic CPU fallback), static **libturbojpeg**, built-in pthread OpenMP, and **all AI models embedded directly in demand-paged \`.rodata\`** (\`scrfd_10g_kps\`, \`scrfd_2.5g_kps\`, \`RetinaFace_mobile320\`, MediaPipe \`palm_full\` + \`hand_full\`, \`enet_b0_8_best_vgaf\`, \`mbf_va_mtl\`, and \`pphumanseg\`).
 
           ### ⚡ One-Line Install (Auto-detects \`amd64\` / \`arm64\` + Verifies SHA-256)
           \`\`\`bash

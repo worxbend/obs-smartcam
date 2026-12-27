@@ -412,6 +412,7 @@ bool is_allowed_origin_for_request(const OriginHeader& origin, std::string_view 
     if (!origin.present) {
         return true;
     }
+    // Intended: any page served from this machine may use the API, whatever its port.
     if (is_loopback_origin(origin.value)) {
         return true;
     }
@@ -423,8 +424,8 @@ bool is_allowed_origin_for_request(const OriginHeader& origin, std::string_view 
     }
     const std::string_view origin_authority = origin.value.substr(kHttpPrefix.size());
 
-    // Browsers send the page's own host and port in both headers, so any difference (such as another
-    // web server on port 80 of this machine) is a foreign page.
+    // Only other origins get here (pages opened through a LAN address, see --host). Browsers send the
+    // page's own host and port in both headers, so any difference means another site.
     return is_allowed_host(host_header, bind_host, bind_port) &&
            ascii_iequals(origin_authority, host_header);
 }

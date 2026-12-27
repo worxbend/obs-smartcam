@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -34,11 +35,16 @@ enum class ReactionKind {
     Lasers,      // 2x rock-on -> 🎸 music icons
 };
 
+// What --reaction-hold-ms and --reaction-cooldown-ms accept (from 0).
+inline constexpr int64_t kMaxReactionHoldMs = 600000;
+inline constexpr int64_t kMaxReactionCooldownMs = 600000;
+
 struct ReactionConfig {
     int64_t hold_ms = 750;      // how long to hold a gesture steady before firing (Apple-like)
     int64_t cooldown_ms = 4000; // minimum cooldown after firing before next trigger
     int64_t duration_ms = 3500; // active animation display window
     int64_t flicker_ms = 260;   // brief dropout / 1-hand demotion tolerance while holding
+    bool sparse_detections = false; // hands are not looked for in every frame: tolerate one missed detection
     int64_t release_ms = 500;   // continuous non-gesture time required to re-arm after firing
 };
 
@@ -67,6 +73,7 @@ const char* hand_pose_name(HandPose pose);
 const char* reaction_id_str(ReactionKind kind);
 const char* reaction_label_str(ReactionKind kind);
 const char* reaction_emoji_str(ReactionKind kind);
+std::vector<std::string_view> reaction_ids(); // of every reaction except None
 bool parse_reaction_name(std::string_view name, ReactionKind& out);
 
 // Classify a single hand's 21 landmarks into an orientation/scale-invariant pose.
@@ -92,6 +99,10 @@ public:
     // Returns true only on an active true -> false transition.
     bool expire_active(int64_t now_ms);
 
+    // The camera is gone, and the hands with it: an outage must not count as holding a gesture.
+    // Returns true if the state changed.
+    bool lose_hands(int64_t now_ms);
+
     void set_crop(const NormalizedBox& crop) { state_.crop = crop; }
 
     const ReactionState& state() const { return state_; }
@@ -101,6 +112,9 @@ private:
     std::array<HandPose, 2> update_live_hand_feedback(const std::vector<HandLandmarks>& hands, int64_t now_ms);
     void update_anchor(const std::vector<HandLandmarks>& hands, const std::array<HandPose, 2>& poses,
                        ReactionKind candidate, int frame_w, int frame_h);
+    void track_detection_spacing(int64_t now_ms);
+    int64_t miss_tolerance_ms() const;
+    float hold_progress(int64_t now_ms) const;
     void handle_no_candidate(int64_t now_ms);
     void fire_pending_reaction(int64_t now_ms);
     ReactionConfig cfg_;
@@ -117,6 +131,9 @@ private:
     bool wait_release_ = false;
     bool has_last_ms_ = false;
     int64_t last_ms_ = 0;
+    std::optional<int64_t> last_detection_ms_;
+    std::array<int64_t, 3> detection_gaps_ms_{}; // the latest ones, in no particular order
+    size_t next_gap_ = 0;
 };
 
 // Where to draw a reaction in the /camera picture: at the hand, or in the middle if none is in view

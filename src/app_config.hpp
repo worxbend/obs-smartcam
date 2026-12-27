@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ofe {
 
@@ -29,6 +30,8 @@ struct AppConfig {
     bool virtual_cam_reactions = false; // draw reactions into the virtual camera video
     bool virtual_cam_emotion = false;   // draw the emotion emoji into the virtual camera video
 
+    bool watermark = false; // logo and distribution name over /camera and the virtual camera
+
     // Framed video is needed by the web feed (/camera, /video), the virtual camera, or both.
     bool video_output_enabled() const { return enable_camera || virtual_cam; }
 
@@ -40,14 +43,14 @@ struct AppConfig {
     int height = 720;
     bool capture_size_set = false; // --width or --height was given
     int fps = 30;
-    std::string face_model = "scrfd_10g_kps";
     FaceModelKind face_model_kind = FaceModelKind::Scrfd10gKps;
+    std::string face_model = face_model_name(face_model_kind);
     int face_input_size = 480;
     float face_conf = 0.45f;
 
     // Emotion module
-    std::string emotion_model = "enet_b0_8_best_vgaf";
     EmotionModelKind emotion_model_kind = EmotionModelKind::EnetB0BestVgaf;
+    std::string emotion_model = emotion_model_name(emotion_model_kind);
     TriggerConfig trigger{};
     bool calibrate = false;
     int64_t calibrate_ms = 2500;
@@ -86,6 +89,9 @@ bool validate_app_config(AppConfig& cfg, std::string& err);
 
 // Parse CLI arguments into AppConfig. Returns false and populates err on invalid flags.
 bool parse_cli_args(int argc, char** argv, AppConfig& cfg, std::string& err);
+
+// Move accepted values that the modules cannot use to the nearest usable ones. Returns a message for each.
+std::vector<std::string> apply_effective_limits(AppConfig& cfg);
 
 // Print formatted CLI usage/help text.
 void print_cli_help(const char* argv0);

@@ -175,7 +175,7 @@ void test_http_reactions_page_and_trigger_endpoint() {
     ObsServer server;
     ServerConfig scfg;
     scfg.reactions_enabled = true;
-    const int port = start_test_server(server, scfg, 18890);
+    const int port = start_test_server(server, scfg);
 
     const std::string page = http_request(port, "GET", "/reactions");
     CHECK(page.find("200 OK") != std::string::npos);
@@ -188,6 +188,8 @@ void test_http_reactions_page_and_trigger_endpoint() {
 
     const std::string bad_resp = http_request(port, "POST", "/api/reactions/trigger?name=invalid");
     CHECK(bad_resp.find("400 Bad Request") != std::string::npos);
+    CHECK(bad_resp.ends_with("\r\n\r\n"
+                             R"({"ok":false,"error":"invalid_reaction","valid":["thumbs_up","thumbs_down","balloons","confetti","fireworks","rain","hearts","lasers"]})"));
 
     server.stop();
 }
@@ -441,16 +443,12 @@ void test_cooldown_duration_flicker_and_json_output() {
     CHECK(std::isfinite(st_nan_anchor.anchor_x) && std::isfinite(st_nan_anchor.anchor_y));
 }
 
-void test_non_finite_landmarks_promotions_and_escaping() {
-    // 8. Non-finite hand landmarks fail closed, INT64_MAX timestamp safety, and JSON string escaping
+void test_non_finite_landmarks() {
     const float kNaN = std::numeric_limits<float>::quiet_NaN();
     const float kInf = std::numeric_limits<float>::infinity();
     const auto tu1 = make_thumbs_up(350.0f, 360.0f);
     const auto tu2 = make_thumbs_up(850.0f, 360.0f);
-    const auto td1 = make_thumbs_down(350.0f, 360.0f);
-    const auto td2 = make_thumbs_down(850.0f, 360.0f);
     const auto pc1 = make_peace(350.0f, 360.0f);
-    const auto pc2 = make_peace(850.0f, 360.0f);
 
     for (size_t idx : {size_t{0}, size_t{4}, size_t{8}, size_t{9}, size_t{20}}) {
         HandLandmarks bad_x = tu1;
@@ -494,81 +492,90 @@ void test_non_finite_landmarks_promotions_and_escaping() {
         b.points[0].x = 3.0e38f;
         CHECK(!is_two_hand_heart(a, b));
     }
+}
 
-    // ThumbsDown -> Rain promotion & brief demotion (<= flicker_ms)
-    {
-        ReactionConfig pcfg;
-        pcfg.hold_ms = 500;
-        pcfg.flicker_ms = 250;
-        pcfg.cooldown_ms = 1000;
-        pcfg.release_ms = 250;
-        ReactionTrigger pt(pcfg);
+// ThumbsDown -> Rain promotion & brief demotion (<= flicker_ms)
+void test_rain_promotion() {
+    const auto td1 = make_thumbs_down(350.0f, 360.0f);
+    const auto td2 = make_thumbs_down(850.0f, 360.0f);
+    ReactionConfig pcfg;
+    pcfg.hold_ms = 500;
+    pcfg.flicker_ms = 250;
+    pcfg.cooldown_ms = 1000;
+    pcfg.release_ms = 250;
+    ReactionTrigger pt(pcfg);
 
-        auto r1 = pt.update({td1}, 1280, 720, 1000);
-        CHECK(!r1.active && r1.candidate_id == "thumbs_down");
-        auto r2 = pt.update({td1, td2}, 1280, 720, 1200);
-        CHECK(!r2.active && r2.candidate_id == "rain" && r2.hold_progress > 0.35f);
-        auto r3 = pt.update({td1}, 1280, 720, 1400);
-        CHECK(!r3.active && r3.candidate_id == "rain" && r3.trigger_id == 0);
-        auto r4 = pt.update({td1}, 1280, 720, 1450);
-        CHECK(!r4.active && r4.candidate_id == "rain" && r4.trigger_id == 0);
-        auto r5 = pt.update({td1, td2}, 1280, 720, 1520);
-        CHECK(r5.active && r5.reaction == ReactionKind::Rain && r5.trigger_id == 1);
-    }
+    auto r1 = pt.update({td1}, 1280, 720, 1000);
+    CHECK(!r1.active && r1.candidate_id == "thumbs_down");
+    auto r2 = pt.update({td1, td2}, 1280, 720, 1200);
+    CHECK(!r2.active && r2.candidate_id == "rain" && r2.hold_progress > 0.35f);
+    auto r3 = pt.update({td1}, 1280, 720, 1400);
+    CHECK(!r3.active && r3.candidate_id == "rain" && r3.trigger_id == 0);
+    auto r4 = pt.update({td1}, 1280, 720, 1450);
+    CHECK(!r4.active && r4.candidate_id == "rain" && r4.trigger_id == 0);
+    auto r5 = pt.update({td1, td2}, 1280, 720, 1520);
+    CHECK(r5.active && r5.reaction == ReactionKind::Rain && r5.trigger_id == 1);
+}
 
-    // Balloons -> Confetti promotion & brief demotion (<= flicker_ms)
-    {
-        ReactionConfig pcfg;
-        pcfg.hold_ms = 500;
-        pcfg.flicker_ms = 250;
-        pcfg.cooldown_ms = 1000;
-        pcfg.release_ms = 250;
-        ReactionTrigger pt(pcfg);
+// Balloons -> Confetti promotion & brief demotion (<= flicker_ms)
+void test_confetti_promotion() {
+    const auto pc1 = make_peace(350.0f, 360.0f);
+    const auto pc2 = make_peace(850.0f, 360.0f);
+    ReactionConfig pcfg;
+    pcfg.hold_ms = 500;
+    pcfg.flicker_ms = 250;
+    pcfg.cooldown_ms = 1000;
+    pcfg.release_ms = 250;
+    ReactionTrigger pt(pcfg);
 
-        auto r1 = pt.update({pc1}, 1280, 720, 2000);
-        CHECK(!r1.active && r1.candidate_id == "balloons");
-        auto r2 = pt.update({pc1, pc2}, 1280, 720, 2200);
-        CHECK(!r2.active && r2.candidate_id == "confetti" && r2.hold_progress > 0.35f);
-        auto r3 = pt.update({pc1}, 1280, 720, 2400);
-        CHECK(!r3.active && r3.candidate_id == "confetti" && r3.trigger_id == 0);
-        auto r4 = pt.update({pc1, pc2}, 1280, 720, 2520);
-        CHECK(r4.active && r4.reaction == ReactionKind::Confetti && r4.trigger_id == 1);
-    }
+    auto r1 = pt.update({pc1}, 1280, 720, 2000);
+    CHECK(!r1.active && r1.candidate_id == "balloons");
+    auto r2 = pt.update({pc1, pc2}, 1280, 720, 2200);
+    CHECK(!r2.active && r2.candidate_id == "confetti" && r2.hold_progress > 0.35f);
+    auto r3 = pt.update({pc1}, 1280, 720, 2400);
+    CHECK(!r3.active && r3.candidate_id == "confetti" && r3.trigger_id == 0);
+    auto r4 = pt.update({pc1, pc2}, 1280, 720, 2520);
+    CHECK(r4.active && r4.reaction == ReactionKind::Confetti && r4.trigger_id == 1);
+}
 
-    // Demotion > flicker_ms cleanly drops back to 1-hand candidate with fresh hold timer
-    {
-        ReactionConfig dcfg;
-        dcfg.hold_ms = 500;
-        dcfg.flicker_ms = 200;
-        dcfg.cooldown_ms = 1000;
-        ReactionTrigger dt(dcfg);
+// Demotion > flicker_ms cleanly drops back to 1-hand candidate with fresh hold timer
+void test_slow_demotion() {
+    const auto pc1 = make_peace(350.0f, 360.0f);
+    const auto pc2 = make_peace(850.0f, 360.0f);
+    ReactionConfig dcfg;
+    dcfg.hold_ms = 500;
+    dcfg.flicker_ms = 200;
+    dcfg.cooldown_ms = 1000;
+    ReactionTrigger dt(dcfg);
 
-        auto d1 = dt.update({pc1, pc2}, 1280, 720, 1000);
-        CHECK(!d1.active && d1.candidate_id == "confetti");
-        auto d2 = dt.update({pc1, pc2}, 1280, 720, 1200);
-        CHECK(!d2.active && d2.hold_progress > 0.35f);
-        auto d3 = dt.update({pc1}, 1280, 720, 1450);
-        CHECK(!d3.active && d3.candidate_id == "balloons" && d3.hold_progress == 0.0f);
-        auto d4 = dt.update({pc1}, 1280, 720, 1960);
-        CHECK(d4.active && d4.reaction == ReactionKind::Balloons && d4.trigger_id == 1);
-    }
+    auto d1 = dt.update({pc1, pc2}, 1280, 720, 1000);
+    CHECK(!d1.active && d1.candidate_id == "confetti");
+    auto d2 = dt.update({pc1, pc2}, 1280, 720, 1200);
+    CHECK(!d2.active && d2.hold_progress > 0.35f);
+    auto d3 = dt.update({pc1}, 1280, 720, 1450);
+    CHECK(!d3.active && d3.candidate_id == "balloons" && d3.hold_progress == 0.0f);
+    auto d4 = dt.update({pc1}, 1280, 720, 1960);
+    CHECK(d4.active && d4.reaction == ReactionKind::Balloons && d4.trigger_id == 1);
+}
 
-    // frame_w <= 0 / frame_h <= 0 safety
-    {
-        ReactionTrigger ft;
-        auto s_ok = ft.update({tu1}, 1280, 720, 1000);
-        const float ax0 = s_ok.anchor_x;
-        const float ay0 = s_ok.anchor_y;
-        auto s_w0 = ft.update({tu1}, 0, 720, 1033);
-        CHECK(std::isfinite(s_w0.anchor_x) && std::isfinite(s_w0.anchor_y));
-        CHECK(s_w0.anchor_x == ax0 && s_w0.anchor_y == ay0);
-        auto s_h0 = ft.update({tu1}, 1280, 0, 1066);
-        CHECK(std::isfinite(s_h0.anchor_x) && std::isfinite(s_h0.anchor_y));
-        auto s_neg = ft.update({tu1}, -640, -480, 1100);
-        CHECK(std::isfinite(s_neg.anchor_x) && std::isfinite(s_neg.anchor_y));
-    }
+// frame_w <= 0 / frame_h <= 0 safety
+void test_empty_frame_size() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
+    ReactionTrigger ft;
+    auto s_ok = ft.update({tu1}, 1280, 720, 1000);
+    const float ax0 = s_ok.anchor_x;
+    const float ay0 = s_ok.anchor_y;
+    auto s_w0 = ft.update({tu1}, 0, 720, 1033);
+    CHECK(std::isfinite(s_w0.anchor_x) && std::isfinite(s_w0.anchor_y));
+    CHECK(s_w0.anchor_x == ax0 && s_w0.anchor_y == ay0);
+    auto s_h0 = ft.update({tu1}, 1280, 0, 1066);
+    CHECK(std::isfinite(s_h0.anchor_x) && std::isfinite(s_h0.anchor_y));
+    auto s_neg = ft.update({tu1}, -640, -480, 1100);
+    CHECK(std::isfinite(s_neg.anchor_x) && std::isfinite(s_neg.anchor_y));
+}
 
-    // Saturated int64 addition near INT64_MAX
+// Saturated int64 addition near INT64_MAX
+void test_huge_reaction_times() {
     ReactionConfig huge_cfg;
     huge_cfg.hold_ms = std::numeric_limits<int64_t>::max();
     huge_cfg.cooldown_ms = std::numeric_limits<int64_t>::max();
@@ -576,8 +583,10 @@ void test_non_finite_landmarks_promotions_and_escaping() {
     const int64_t near_max = std::numeric_limits<int64_t>::max() - 10;
     auto sm = huge_trig.trigger_manual(ReactionKind::Fireworks, near_max);
     CHECK(sm.active && sm.reaction == ReactionKind::Fireworks);
+}
 
-    // reaction_state_to_json escapes quotes, backslashes, newlines, and control bytes
+// reaction_state_to_json escapes quotes, backslashes, newlines, and control bytes
+void test_reaction_json_escapes() {
     ReactionState esc_st{};
     esc_st.reaction_id = "bad\"id\\x";
     esc_st.label = "Line1\nLine2\t\x01";
@@ -591,12 +600,43 @@ void test_non_finite_landmarks_promotions_and_escaping() {
     CHECK(ej.find("\"candidate\":\"cand\\u001f\"") != std::string::npos);
 }
 
-void test_pose_rejections_invariance_clamps_and_int64_spans() {
-    // 9a-9d. Gesture pose rejections, scale & mirror invariance, clamp bounds / flicker_ms==0, and wide int64 spans
-    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
-    const auto tu2 = make_thumbs_up(850.0f, 360.0f);
-    const auto pc1 = make_peace(350.0f, 360.0f);
+// Pose rejections: closed-V Peace, inverted Peace/RockOn, horizontal thumb -> Fist
+void test_pose_rejections() {
+    auto invert_hand_y = [](const HandLandmarks& src, float axis_y) {
+        HandLandmarks out = src;
+        out.cy = 2.0f * axis_y - src.cy;
+        for (auto& p : out.points) {
+            p.y = 2.0f * axis_y - p.y;
+        }
+        return out;
+    };
 
+    HandLandmarks closed_v = make_base_hand(400.0f, 360.0f);
+    extend_finger(closed_v, 5, +10.0f, 98.0f);
+    extend_finger(closed_v, 9, -8.0f, 98.0f);
+    closed_v.points[8].x = closed_v.points[12].x - 4.0f;
+    closed_v.points[8].y = closed_v.points[12].y;
+    CHECK(classify_hand_pose(closed_v) != HandPose::Peace);
+    CHECK(classify_hand_pose(closed_v) == HandPose::Unknown);
+
+    const HandLandmarks inv_peace = invert_hand_y(make_peace(400.0f, 360.0f), 360.0f);
+    CHECK(classify_hand_pose(inv_peace) != HandPose::Peace);
+    CHECK(classify_hand_pose(inv_peace) == HandPose::Unknown);
+
+    const HandLandmarks inv_rock = invert_hand_y(make_rock_on(400.0f, 360.0f), 360.0f);
+    CHECK(classify_hand_pose(inv_rock) != HandPose::RockOn);
+    CHECK(classify_hand_pose(inv_rock) == HandPose::Unknown);
+
+    HandLandmarks horiz_thumb = make_base_hand(400.0f, 360.0f);
+    horiz_thumb.points[1] = {376.0f, 370.0f, 0.0f};
+    horiz_thumb.points[2] = {346.0f, 366.0f, 0.0f};
+    horiz_thumb.points[3] = {310.0f, 364.0f, 0.0f};
+    horiz_thumb.points[4] = {270.0f, 362.0f, 0.0f};
+    CHECK(classify_hand_pose(horiz_thumb) == HandPose::Fist);
+}
+
+// Scale invariance (0.5x and 2.5x) and horizontal mirror invariance across all poses & heart
+void test_scale_and_mirror() {
     auto scale_hand = [](const HandLandmarks& src, float cx, float cy, float s) {
         HandLandmarks out = src;
         out.cx = cx + (src.cx - cx) * s;
@@ -616,164 +656,126 @@ void test_pose_rejections_invariance_clamps_and_int64_spans() {
         }
         return out;
     };
-    auto invert_hand_y = [](const HandLandmarks& src, float axis_y) {
-        HandLandmarks out = src;
-        out.cy = 2.0f * axis_y - src.cy;
-        for (auto& p : out.points) {
-            p.y = 2.0f * axis_y - p.y;
-        }
-        return out;
+
+    const std::pair<HandLandmarks, HandPose> cases[] = {
+        {make_thumbs_up(400.0f, 360.0f), HandPose::ThumbsUp},
+        {make_thumbs_down(400.0f, 360.0f), HandPose::ThumbsDown},
+        {make_peace(400.0f, 360.0f), HandPose::Peace},
+        {make_rock_on(400.0f, 360.0f), HandPose::RockOn},
+        {make_open_palm(400.0f, 360.0f), HandPose::OpenPalm},
+        {make_fist(400.0f, 360.0f), HandPose::Fist},
     };
-
-    // (a) Pose rejections: closed-V Peace, inverted Peace/RockOn, horizontal thumb -> Fist
-    {
-        HandLandmarks closed_v = make_base_hand(400.0f, 360.0f);
-        extend_finger(closed_v, 5, +10.0f, 98.0f);
-        extend_finger(closed_v, 9, -8.0f, 98.0f);
-        closed_v.points[8].x = closed_v.points[12].x - 4.0f;
-        closed_v.points[8].y = closed_v.points[12].y;
-        CHECK(classify_hand_pose(closed_v) != HandPose::Peace);
-        CHECK(classify_hand_pose(closed_v) == HandPose::Unknown);
-
-        const HandLandmarks inv_peace = invert_hand_y(make_peace(400.0f, 360.0f), 360.0f);
-        CHECK(classify_hand_pose(inv_peace) != HandPose::Peace);
-        CHECK(classify_hand_pose(inv_peace) == HandPose::Unknown);
-
-        const HandLandmarks inv_rock = invert_hand_y(make_rock_on(400.0f, 360.0f), 360.0f);
-        CHECK(classify_hand_pose(inv_rock) != HandPose::RockOn);
-        CHECK(classify_hand_pose(inv_rock) == HandPose::Unknown);
-
-        HandLandmarks horiz_thumb = make_base_hand(400.0f, 360.0f);
-        horiz_thumb.points[1] = {376.0f, 370.0f, 0.0f};
-        horiz_thumb.points[2] = {346.0f, 366.0f, 0.0f};
-        horiz_thumb.points[3] = {310.0f, 364.0f, 0.0f};
-        horiz_thumb.points[4] = {270.0f, 362.0f, 0.0f};
-        CHECK(classify_hand_pose(horiz_thumb) == HandPose::Fist);
-    }
-
-    // (b) Scale invariance (0.5x and 2.5x) and horizontal mirror invariance across all poses & heart
-    {
-        const std::pair<HandLandmarks, HandPose> cases[] = {
-            {make_thumbs_up(400.0f, 360.0f), HandPose::ThumbsUp},
-            {make_thumbs_down(400.0f, 360.0f), HandPose::ThumbsDown},
-            {make_peace(400.0f, 360.0f), HandPose::Peace},
-            {make_rock_on(400.0f, 360.0f), HandPose::RockOn},
-            {make_open_palm(400.0f, 360.0f), HandPose::OpenPalm},
-            {make_fist(400.0f, 360.0f), HandPose::Fist},
-        };
-        for (const auto& [h, expected] : cases) {
-            for (float s : {0.5f, 2.5f}) {
-                CHECK(classify_hand_pose(scale_hand(h, 400.0f, 360.0f, s)) == expected);
-            }
-            CHECK(classify_hand_pose(mirror_hand_x(h, 400.0f)) == expected);
-        }
-
-        const auto [hl0, hr0] = make_two_hand_heart(640.0f, 360.0f);
+    for (const auto& [h, expected] : cases) {
         for (float s : {0.5f, 2.5f}) {
-            CHECK(is_two_hand_heart(scale_hand(hl0, 640.0f, 360.0f, s),
-                                    scale_hand(hr0, 640.0f, 360.0f, s)));
+            CHECK(classify_hand_pose(scale_hand(h, 400.0f, 360.0f, s)) == expected);
         }
-        CHECK(is_two_hand_heart(mirror_hand_x(hl0, 640.0f), mirror_hand_x(hr0, 640.0f)));
-        CHECK(detect_reaction_candidate({mirror_hand_x(hl0, 640.0f), mirror_hand_x(hr0, 640.0f)}) ==
-              ReactionKind::Hearts);
+        CHECK(classify_hand_pose(mirror_hand_x(h, 400.0f)) == expected);
     }
 
-    // (c) ReactionTrigger constructor clamp bounds & flicker_ms == 0
-    {
-        ReactionConfig lo;
-        lo.hold_ms = 0;
-        lo.cooldown_ms = 0;
-        lo.duration_ms = 0;
-        lo.flicker_ms = -50;
-        lo.release_ms = 0;
-        ReactionTrigger t_lo(lo);
-
-        CHECK(!t_lo.update({pc1}, 1280, 720, 1000).active);
-        CHECK(!t_lo.update({pc1}, 1280, 720, 1140).active);
-        auto drop1 = t_lo.update({}, 1280, 720, 1141);
-        CHECK(drop1.candidate_id == "none" && drop1.hold_progress == 0.0f);
-
-        CHECK(t_lo.update({tu1, tu2}, 1280, 720, 1200).candidate_id == "fireworks");
-        auto dem1 = t_lo.update({tu1}, 1280, 720, 1201);
-        CHECK(!dem1.active && dem1.candidate_id == "thumbs_up" && dem1.hold_progress == 0.0f);
-        auto fire_lo = t_lo.update({tu1}, 1280, 720, 1351);
-        CHECK(fire_lo.active && fire_lo.reaction == ReactionKind::ThumbsUp && fire_lo.trigger_id == 1);
-
-        CHECK(t_lo.update({}, 1280, 720, 1400).active);
-        CHECK(t_lo.update({}, 1280, 720, 1499).active);
-        CHECK(t_lo.update({}, 1280, 720, 1500).active);
-        auto in_cd = t_lo.update({pc1}, 1280, 720, 1850);
-        CHECK(in_cd.active && in_cd.hold_progress == 0.0f);
-        auto after_cd = t_lo.update({pc1}, 1280, 720, 1851);
-        CHECK(!after_cd.active && after_cd.candidate_id == "balloons");
-
-        ReactionConfig hi;
-        hi.hold_ms = 99999;
-        hi.cooldown_ms = 99999;
-        hi.duration_ms = 99999;
-        hi.flicker_ms = 99999;
-        hi.release_ms = 99999;
-        ReactionTrigger t_hi(hi);
-        CHECK(!t_hi.update({pc1}, 1280, 720, 1000).active);
-        CHECK(t_hi.update({}, 1280, 720, 1800).candidate_id == "balloons");
-        CHECK(t_hi.update({}, 1280, 720, 1801).candidate_id == "none");
-        CHECK(!t_hi.update({pc1}, 1280, 720, 2000).active);
-        CHECK(!t_hi.update({pc1}, 1280, 720, 4999).active);
-        auto fire_hi = t_hi.update({pc1}, 1280, 720, 5000);
-        CHECK(fire_hi.active && fire_hi.trigger_id == 1);
-        CHECK(t_hi.update({}, 1280, 720, 14999).active);
-        CHECK(!t_hi.update({}, 1280, 720, 15000).active);
-        CHECK(t_hi.update({}, 1280, 720, 18000).candidate_id == "none");
-        CHECK(t_hi.update({tu1}, 1280, 720, 19999).hold_progress == 0.0f);
-        CHECK(t_hi.update({tu1}, 1280, 720, 20000).candidate_id == "thumbs_up");
+    const auto [hl0, hr0] = make_two_hand_heart(640.0f, 360.0f);
+    for (float s : {0.5f, 2.5f}) {
+        CHECK(is_two_hand_heart(scale_hand(hl0, 640.0f, 360.0f, s),
+                                scale_hand(hr0, 640.0f, 360.0f, s)));
     }
-
-    // (d) Wide signed int64 timestamp spans across all ReactionTrigger branches (UBSan clean)
-    {
-        constexpr int64_t kI64Min = std::numeric_limits<int64_t>::min();
-        constexpr int64_t kI64Max = std::numeric_limits<int64_t>::max();
-        ReactionConfig scfg;
-        scfg.hold_ms = 500;
-        scfg.flicker_ms = 200;
-        scfg.release_ms = 300;
-        scfg.cooldown_ms = 1000;
-        ReactionTrigger st(scfg);
-
-        auto r1 = st.update({tu1, tu2}, 1280, 720, kI64Min);
-        CHECK(r1.candidate_id == "fireworks");
-        auto r2 = st.update({}, 1280, 720, kI64Max);
-        CHECK(r2.candidate_id == "none" && std::isfinite(r2.hold_progress));
-
-        ReactionTrigger st_demote(scfg);
-        auto r3 = st_demote.update({tu1, tu2}, 1280, 720, kI64Min);
-        CHECK(r3.candidate_id == "fireworks");
-        auto r4 = st_demote.update({tu1}, 1280, 720, kI64Max);
-        CHECK(r4.candidate_id == "thumbs_up" && std::isfinite(r4.hold_progress));
-
-        ReactionTrigger st2(scfg);
-        st2.update({pc1}, 1280, 720, kI64Min);
-        auto r5 = st2.update({pc1}, 1280, 720, kI64Max);
-        CHECK(r5.active && r5.trigger_id == 1);
-
-        ReactionTrigger st3(scfg);
-        st3.update({pc1}, 1280, 720, kI64Min);
-        CHECK(st3.update({pc1}, 1280, 720, kI64Min + 600).active);
-        st3.update({}, 1280, 720, kI64Min + 700);
-        auto r6 = st3.update({}, 1280, 720, kI64Max);
-        CHECK(std::isfinite(r6.hold_progress));
-    }
+    CHECK(is_two_hand_heart(mirror_hand_x(hl0, 640.0f), mirror_hand_x(hr0, 640.0f)));
+    CHECK(detect_reaction_candidate({mirror_hand_x(hl0, 640.0f), mirror_hand_x(hr0, 640.0f)}) ==
+          ReactionKind::Hearts);
 }
 
-void test_overlap_band_overflow_guards_and_manual_cooldown() {
-    // 9e-9f. Overlap-band mutual exclusion, float32 overflow guards, trigger_manual cooldown monotonicity,
-    //        3-hand update(), and collapsed / huge-coordinate (+/-3e38f) fail-closed tests
+// ReactionTrigger constructor clamp bounds & flicker_ms == 0
+void test_reaction_limits() {
     const auto tu1 = make_thumbs_up(350.0f, 360.0f);
     const auto tu2 = make_thumbs_up(850.0f, 360.0f);
     const auto pc1 = make_peace(350.0f, 360.0f);
-    const auto pc2 = make_peace(850.0f, 360.0f);
-    const auto rk1 = make_rock_on(350.0f, 360.0f);
-    const auto [hl, hr] = make_two_hand_heart(640.0f, 360.0f);
 
+    ReactionConfig lo;
+    lo.hold_ms = 150;
+    lo.cooldown_ms = 500;
+    lo.duration_ms = 0;
+    lo.flicker_ms = -50;
+    lo.release_ms = 0;
+    ReactionTrigger t_lo(lo);
+
+    CHECK(!t_lo.update({pc1}, 1280, 720, 1000).active);
+    CHECK(!t_lo.update({pc1}, 1280, 720, 1140).active);
+    auto drop1 = t_lo.update({}, 1280, 720, 1141);
+    CHECK(drop1.candidate_id == "none" && drop1.hold_progress == 0.0f);
+
+    CHECK(t_lo.update({tu1, tu2}, 1280, 720, 1200).candidate_id == "fireworks");
+    auto dem1 = t_lo.update({tu1}, 1280, 720, 1201);
+    CHECK(!dem1.active && dem1.candidate_id == "thumbs_up" && dem1.hold_progress == 0.0f);
+    auto fire_lo = t_lo.update({tu1}, 1280, 720, 1351);
+    CHECK(fire_lo.active && fire_lo.reaction == ReactionKind::ThumbsUp && fire_lo.trigger_id == 1);
+
+    CHECK(t_lo.update({}, 1280, 720, 1400).active);
+    CHECK(t_lo.update({}, 1280, 720, 1499).active);
+    CHECK(t_lo.update({}, 1280, 720, 1500).active);
+    auto in_cd = t_lo.update({pc1}, 1280, 720, 1850);
+    CHECK(in_cd.active && in_cd.hold_progress == 0.0f);
+    auto after_cd = t_lo.update({pc1}, 1280, 720, 1851);
+    CHECK(!after_cd.active && after_cd.candidate_id == "balloons");
+
+    ReactionConfig hi;
+    hi.hold_ms = 3000;
+    hi.cooldown_ms = 15000;
+    hi.duration_ms = 99999;
+    hi.flicker_ms = 99999;
+    hi.release_ms = 99999;
+    ReactionTrigger t_hi(hi);
+    CHECK(!t_hi.update({pc1}, 1280, 720, 1000).active);
+    CHECK(t_hi.update({}, 1280, 720, 1800).candidate_id == "balloons");
+    CHECK(t_hi.update({}, 1280, 720, 1801).candidate_id == "none");
+    CHECK(!t_hi.update({pc1}, 1280, 720, 2000).active);
+    CHECK(!t_hi.update({pc1}, 1280, 720, 4999).active);
+    auto fire_hi = t_hi.update({pc1}, 1280, 720, 5000);
+    CHECK(fire_hi.active && fire_hi.trigger_id == 1);
+    CHECK(t_hi.update({}, 1280, 720, 14999).active);
+    CHECK(!t_hi.update({}, 1280, 720, 15000).active);
+    CHECK(t_hi.update({}, 1280, 720, 18000).candidate_id == "none");
+    CHECK(t_hi.update({tu1}, 1280, 720, 19999).hold_progress == 0.0f);
+    CHECK(t_hi.update({tu1}, 1280, 720, 20000).candidate_id == "thumbs_up");
+}
+
+// Wide signed int64 timestamp spans across all ReactionTrigger branches (UBSan clean)
+void test_reaction_wide_timestamps() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
+    const auto tu2 = make_thumbs_up(850.0f, 360.0f);
+    const auto pc1 = make_peace(350.0f, 360.0f);
+
+    constexpr int64_t kI64Min = std::numeric_limits<int64_t>::min();
+    constexpr int64_t kI64Max = std::numeric_limits<int64_t>::max();
+    ReactionConfig scfg;
+    scfg.hold_ms = 500;
+    scfg.flicker_ms = 200;
+    scfg.release_ms = 300;
+    scfg.cooldown_ms = 1000;
+    ReactionTrigger st(scfg);
+
+    auto r1 = st.update({tu1, tu2}, 1280, 720, kI64Min);
+    CHECK(r1.candidate_id == "fireworks");
+    auto r2 = st.update({}, 1280, 720, kI64Max);
+    CHECK(r2.candidate_id == "none" && std::isfinite(r2.hold_progress));
+
+    ReactionTrigger st_demote(scfg);
+    auto r3 = st_demote.update({tu1, tu2}, 1280, 720, kI64Min);
+    CHECK(r3.candidate_id == "fireworks");
+    auto r4 = st_demote.update({tu1}, 1280, 720, kI64Max);
+    CHECK(r4.candidate_id == "thumbs_up" && std::isfinite(r4.hold_progress));
+
+    ReactionTrigger st2(scfg);
+    st2.update({pc1}, 1280, 720, kI64Min);
+    auto r5 = st2.update({pc1}, 1280, 720, kI64Max);
+    CHECK(r5.active && r5.trigger_id == 1);
+
+    ReactionTrigger st3(scfg);
+    st3.update({pc1}, 1280, 720, kI64Min);
+    CHECK(st3.update({pc1}, 1280, 720, kI64Min + 600).active);
+    st3.update({}, 1280, 720, kI64Min + 700);
+    auto r6 = st3.update({}, 1280, 720, kI64Max);
+    CHECK(std::isfinite(r6.hold_progress));
+}
+
+void test_overlap_band_and_huge_hands() {
     HandLandmarks overlap_peace = make_peace(400.0f, 360.0f);
     make_overlap_finger(overlap_peace, 13);
     make_overlap_finger(overlap_peace, 17);
@@ -804,21 +806,27 @@ void test_overlap_band_overflow_guards_and_manual_cooldown() {
         hb.points[4].y = +2.5e38f;
         CHECK(!is_two_hand_heart(ha, hb));
     }
+}
 
+void test_reaction_config_values() {
     ReactionConfig raw_cfg;
-    raw_cfg.hold_ms = 50;
-    raw_cfg.cooldown_ms = 99999;
+    raw_cfg.hold_ms = -1;
+    raw_cfg.cooldown_ms = kMaxReactionCooldownMs + 1;
     raw_cfg.duration_ms = 100;
     raw_cfg.flicker_ms = -5;
     raw_cfg.release_ms = 99999;
     ReactionTrigger cfg_trig(raw_cfg);
-    CHECK(cfg_trig.config().hold_ms == 150);
-    CHECK(cfg_trig.config().cooldown_ms == 15000);
+    CHECK(cfg_trig.config().hold_ms == 0);
+    CHECK(cfg_trig.config().cooldown_ms == kMaxReactionCooldownMs);
     CHECK(cfg_trig.config().duration_ms == 500);
     CHECK(cfg_trig.config().flicker_ms == 0);
     CHECK(cfg_trig.config().release_ms == 3000);
+}
 
-    // trigger_manual() must NEVER shorten an active gesture cooldown
+// trigger_manual() must NEVER shorten an active gesture cooldown
+void test_manual_reaction_keeps_the_cooldown() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
+    const auto pc1 = make_peace(350.0f, 360.0f);
     ReactionConfig cd_cfg;
     cd_cfg.hold_ms = 300;
     cd_cfg.cooldown_ms = 4000;
@@ -836,7 +844,7 @@ void test_overlap_band_overflow_guards_and_manual_cooldown() {
     auto blocked = cd_trig.update({tu1}, 1280, 720, 4000);
     CHECK(blocked.hold_progress == 0.0f && blocked.trigger_id == 2);
     auto unblocked = cd_trig.update({tu1}, 1280, 720, 5300);
-    CHECK(unblocked.candidate_id == "thumbs_up");
+    CHECK(!unblocked.active && unblocked.candidate_id == "thumbs_up" && unblocked.trigger_id == 2);
     auto gf2 = cd_trig.update({tu1}, 1280, 720, 5600);
     CHECK(gf2.active && gf2.reaction == ReactionKind::ThumbsUp && gf2.trigger_id == 3);
 
@@ -847,120 +855,128 @@ void test_overlap_band_overflow_guards_and_manual_cooldown() {
     CHECK(n_arm.candidate_id == "thumbs_up");
     auto n_fire = neg_trig.update({tu1}, 1280, 720, -2600);
     CHECK(n_fire.active && n_fire.reaction == ReactionKind::ThumbsUp && n_fire.trigger_id == 2);
+}
 
-    // 3-finger overlap-band cases must NEVER false-trigger Peace, RockOn, or ThumbsUp
-    {
-        HandLandmarks three_plus_ov = make_open_palm(400.0f, 360.0f);
-        make_overlap_finger(three_plus_ov, 17);
-        CHECK(classify_hand_pose(three_plus_ov) == HandPose::OpenPalm);
-        CHECK(detect_reaction_candidate({three_plus_ov}) == ReactionKind::None);
+// 3-finger overlap-band cases must NEVER false-trigger Peace, RockOn, or ThumbsUp
+void test_overlap_band_triggers_nothing() {
+    HandLandmarks three_plus_ov = make_open_palm(400.0f, 360.0f);
+    make_overlap_finger(three_plus_ov, 17);
+    CHECK(classify_hand_pose(three_plus_ov) == HandPose::OpenPalm);
+    CHECK(detect_reaction_candidate({three_plus_ov}) == ReactionKind::None);
 
-        HandLandmarks peace_3f = make_peace(400.0f, 360.0f);
-        make_overlap_finger(peace_3f, 13);
-        CHECK(classify_hand_pose(peace_3f) == HandPose::Unknown);
-        CHECK(detect_reaction_candidate({peace_3f}) == ReactionKind::None);
+    HandLandmarks peace_3f = make_peace(400.0f, 360.0f);
+    make_overlap_finger(peace_3f, 13);
+    CHECK(classify_hand_pose(peace_3f) == HandPose::Unknown);
+    CHECK(detect_reaction_candidate({peace_3f}) == ReactionKind::None);
 
-        HandLandmarks rock_3f = make_rock_on(400.0f, 360.0f);
-        make_overlap_finger(rock_3f, 9);
-        CHECK(classify_hand_pose(rock_3f) == HandPose::Unknown);
-        CHECK(detect_reaction_candidate({rock_3f}) == ReactionKind::None);
+    HandLandmarks rock_3f = make_rock_on(400.0f, 360.0f);
+    make_overlap_finger(rock_3f, 9);
+    CHECK(classify_hand_pose(rock_3f) == HandPose::Unknown);
+    CHECK(detect_reaction_candidate({rock_3f}) == ReactionKind::None);
 
-        HandLandmarks thumb_ov = make_thumbs_up(400.0f, 360.0f);
-        make_overlap_finger(thumb_ov, 13);
-        CHECK(classify_hand_pose(thumb_ov) == HandPose::Unknown);
-        CHECK(detect_reaction_candidate({thumb_ov}) == ReactionKind::None);
+    HandLandmarks thumb_ov = make_thumbs_up(400.0f, 360.0f);
+    make_overlap_finger(thumb_ov, 13);
+    CHECK(classify_hand_pose(thumb_ov) == HandPose::Unknown);
+    CHECK(detect_reaction_candidate({thumb_ov}) == ReactionKind::None);
+}
+
+// trigger_manual() duration expiry and exact half-cooldown boundary
+void test_manual_reaction_duration() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
+    ReactionConfig mcfg;
+    mcfg.hold_ms = 300;
+    mcfg.cooldown_ms = 4000;
+    mcfg.duration_ms = 1200;
+    mcfg.release_ms = 200;
+    ReactionTrigger mtrig(mcfg);
+
+    auto m0 = mtrig.trigger_manual(ReactionKind::Lasers, 1000);
+    CHECK(m0.active && m0.reaction == ReactionKind::Lasers && m0.trigger_id == 1);
+
+    CHECK(mtrig.update({}, 1280, 720, 2199).active);
+    CHECK(!mtrig.update({}, 1280, 720, 2200).active);
+
+    auto m_cd = mtrig.update({tu1}, 1280, 720, 2999);
+    CHECK(!m_cd.active && m_cd.hold_progress == 0.0f && m_cd.trigger_id == 1);
+
+    auto m_unblock = mtrig.update({tu1}, 1280, 720, 3000);
+    CHECK(!m_unblock.active && m_unblock.candidate_id == "thumbs_up");
+    auto m_fire = mtrig.update({tu1}, 1280, 720, 3300);
+    CHECK(m_fire.active && m_fire.reaction == ReactionKind::ThumbsUp && m_fire.trigger_id == 2);
+}
+
+// 3-hand detect_reaction_candidate() and ReactionTrigger::update()
+void test_three_hands() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
+    const auto tu2 = make_thumbs_up(850.0f, 360.0f);
+    const auto pc1 = make_peace(350.0f, 360.0f);
+    const auto pc2 = make_peace(850.0f, 360.0f);
+    const auto rk1 = make_rock_on(350.0f, 360.0f);
+    const auto [hl, hr] = make_two_hand_heart(640.0f, 360.0f);
+
+    CHECK(detect_reaction_candidate({tu1, tu2, pc1}) == ReactionKind::Fireworks);
+    CHECK(detect_reaction_candidate({hl, hr, pc1}) == ReactionKind::Hearts);
+
+    ReactionConfig c3;
+    c3.hold_ms = 300;
+    c3.cooldown_ms = 1000;
+    ReactionTrigger t3(c3);
+
+    auto s3_mix = t3.update({tu1, pc2, rk1}, 1280, 720, 1000);
+    CHECK(s3_mix.hands_detected == 3);
+    CHECK(s3_mix.hand_poses.size() == 3);
+    CHECK(s3_mix.hand_poses[0] == "thumbs_up" &&
+          s3_mix.hand_poses[1] == "peace" &&
+          s3_mix.hand_poses[2] == "rock_on");
+    CHECK(std::isfinite(s3_mix.anchor_x) && s3_mix.anchor_x >= 0.05f && s3_mix.anchor_x <= 0.95f);
+    CHECK(std::isfinite(s3_mix.anchor_y) && s3_mix.anchor_y >= 0.05f && s3_mix.anchor_y <= 0.95f);
+    const std::string j3 = reaction_state_to_json(s3_mix);
+    CHECK(j3.find("\"hands\":3") != std::string::npos);
+    CHECK(j3.find("\"poses\":[\"thumbs_up\",\"peace\",\"rock_on\"]") != std::string::npos);
+
+    CHECK(t3.update({tu1, tu2, pc1}, 1280, 720, 2000).candidate_id == "fireworks");
+    auto s3_fire = t3.update({tu1, tu2, pc1}, 1280, 720, 2320);
+    CHECK(s3_fire.active && s3_fire.reaction == ReactionKind::Fireworks && s3_fire.hands_detected == 3);
+}
+
+// Collapsed hands (all 21 points identical) and huge coordinates (+/-3e38f) fail closed
+void test_collapsed_and_huge_hands() {
+    HandLandmarks collapsed{};
+    collapsed.palm_score = 0.95f;
+    collapsed.landmark_score = 0.95f;
+    collapsed.cx = 400.0f;
+    collapsed.cy = 360.0f;
+    collapsed.size = 0.0f;
+    for (auto& p : collapsed.points) {
+        p = {400.0f, 360.0f, 0.0f};
     }
+    CHECK(classify_hand_pose(collapsed) == HandPose::Fist);
+    CHECK(detect_reaction_candidate({collapsed}) == ReactionKind::None);
+    HandLandmarks collapsed_r = collapsed;
+    for (auto& p : collapsed_r.points) p.x = 700.0f;
+    CHECK(!is_two_hand_heart(collapsed, collapsed_r));
+    CHECK(detect_reaction_candidate({collapsed, collapsed_r}) == ReactionKind::None);
 
-    // trigger_manual() duration expiry and exact half-cooldown boundary
-    {
-        ReactionConfig mcfg;
-        mcfg.hold_ms = 300;
-        mcfg.cooldown_ms = 4000;
-        mcfg.duration_ms = 1200;
-        mcfg.release_ms = 200;
-        ReactionTrigger mtrig(mcfg);
-
-        auto m0 = mtrig.trigger_manual(ReactionKind::Lasers, 1000);
-        CHECK(m0.active && m0.reaction == ReactionKind::Lasers && m0.trigger_id == 1);
-
-        CHECK(mtrig.update({}, 1280, 720, 2199).active);
-        CHECK(!mtrig.update({}, 1280, 720, 2200).active);
-
-        auto m_cd = mtrig.update({tu1}, 1280, 720, 2999);
-        CHECK(!m_cd.active && m_cd.hold_progress == 0.0f && m_cd.trigger_id == 1);
-
-        auto m_unblock = mtrig.update({tu1}, 1280, 720, 3000);
-        CHECK(!m_unblock.active && m_unblock.candidate_id == "thumbs_up");
-        auto m_fire = mtrig.update({tu1}, 1280, 720, 3300);
-        CHECK(m_fire.active && m_fire.reaction == ReactionKind::ThumbsUp && m_fire.trigger_id == 2);
+    HandLandmarks huge_h = make_peace(400.0f, 360.0f);
+    huge_h.cx = 3e38f;
+    huge_h.cy = -3e38f;
+    for (size_t i = 0; i < huge_h.points.size(); ++i) {
+        huge_h.points[i].x = (i % 2 == 0) ? -3e38f : 3e38f;
+        huge_h.points[i].y = (i % 3 == 0) ? 3e38f : -3e38f;
     }
+    const HandPose hp = classify_hand_pose(huge_h);
+    CHECK(hp != HandPose::Peace && hp != HandPose::RockOn &&
+          hp != HandPose::ThumbsUp && hp != HandPose::ThumbsDown);
+    CHECK(detect_reaction_candidate({huge_h}) == ReactionKind::None);
+    CHECK(!is_two_hand_heart(huge_h, huge_h));
 
-    // 3-hand detect_reaction_candidate() and ReactionTrigger::update()
-    {
-        CHECK(detect_reaction_candidate({tu1, tu2, pc1}) == ReactionKind::Fireworks);
-        CHECK(detect_reaction_candidate({hl, hr, pc1}) == ReactionKind::Hearts);
-
-        ReactionConfig c3;
-        c3.hold_ms = 300;
-        c3.cooldown_ms = 1000;
-        ReactionTrigger t3(c3);
-
-        auto s3_mix = t3.update({tu1, pc2, rk1}, 1280, 720, 1000);
-        CHECK(s3_mix.hands_detected == 3);
-        CHECK(s3_mix.hand_poses.size() == 3);
-        CHECK(s3_mix.hand_poses[0] == "thumbs_up" &&
-              s3_mix.hand_poses[1] == "peace" &&
-              s3_mix.hand_poses[2] == "rock_on");
-        CHECK(std::isfinite(s3_mix.anchor_x) && s3_mix.anchor_x >= 0.05f && s3_mix.anchor_x <= 0.95f);
-        CHECK(std::isfinite(s3_mix.anchor_y) && s3_mix.anchor_y >= 0.05f && s3_mix.anchor_y <= 0.95f);
-        const std::string j3 = reaction_state_to_json(s3_mix);
-        CHECK(j3.find("\"hands\":3") != std::string::npos);
-        CHECK(j3.find("\"poses\":[\"thumbs_up\",\"peace\",\"rock_on\"]") != std::string::npos);
-
-        CHECK(t3.update({tu1, tu2, pc1}, 1280, 720, 2000).candidate_id == "fireworks");
-        auto s3_fire = t3.update({tu1, tu2, pc1}, 1280, 720, 2320);
-        CHECK(s3_fire.active && s3_fire.reaction == ReactionKind::Fireworks && s3_fire.hands_detected == 3);
-    }
-
-    // Collapsed hands (all 21 points identical) and huge coordinates (+/-3e38f) fail closed
-    {
-        HandLandmarks collapsed{};
-        collapsed.palm_score = 0.95f;
-        collapsed.landmark_score = 0.95f;
-        collapsed.cx = 400.0f;
-        collapsed.cy = 360.0f;
-        collapsed.size = 0.0f;
-        for (auto& p : collapsed.points) {
-            p = {400.0f, 360.0f, 0.0f};
-        }
-        CHECK(classify_hand_pose(collapsed) == HandPose::Fist);
-        CHECK(detect_reaction_candidate({collapsed}) == ReactionKind::None);
-        HandLandmarks collapsed_r = collapsed;
-        for (auto& p : collapsed_r.points) p.x = 700.0f;
-        CHECK(!is_two_hand_heart(collapsed, collapsed_r));
-        CHECK(detect_reaction_candidate({collapsed, collapsed_r}) == ReactionKind::None);
-
-        HandLandmarks huge_h = make_peace(400.0f, 360.0f);
-        huge_h.cx = 3e38f;
-        huge_h.cy = -3e38f;
-        for (size_t i = 0; i < huge_h.points.size(); ++i) {
-            huge_h.points[i].x = (i % 2 == 0) ? -3e38f : 3e38f;
-            huge_h.points[i].y = (i % 3 == 0) ? 3e38f : -3e38f;
-        }
-        const HandPose hp = classify_hand_pose(huge_h);
-        CHECK(hp != HandPose::Peace && hp != HandPose::RockOn &&
-              hp != HandPose::ThumbsUp && hp != HandPose::ThumbsDown);
-        CHECK(detect_reaction_candidate({huge_h}) == ReactionKind::None);
-        CHECK(!is_two_hand_heart(huge_h, huge_h));
-
-        ReactionTrigger t_fail;
-        auto sf = t_fail.update({collapsed, huge_h}, 1280, 720, 1000);
-        CHECK(!sf.active && sf.candidate_id == "none");
-        CHECK(std::isfinite(sf.anchor_x) && sf.anchor_x >= 0.05f && sf.anchor_x <= 0.95f);
-        CHECK(std::isfinite(sf.anchor_y) && sf.anchor_y >= 0.05f && sf.anchor_y <= 0.95f);
-        const std::string jf = reaction_state_to_json(sf);
-        CHECK(jf.find("nan") == std::string::npos && jf.find("inf") == std::string::npos);
-    }
+    ReactionTrigger t_fail;
+    auto sf = t_fail.update({collapsed, huge_h}, 1280, 720, 1000);
+    CHECK(!sf.active && sf.candidate_id == "none");
+    CHECK(std::isfinite(sf.anchor_x) && sf.anchor_x >= 0.05f && sf.anchor_x <= 0.95f);
+    CHECK(std::isfinite(sf.anchor_y) && sf.anchor_y >= 0.05f && sf.anchor_y <= 0.95f);
+    const std::string jf = reaction_state_to_json(sf);
+    CHECK(jf.find("nan") == std::string::npos && jf.find("inf") == std::string::npos);
 }
 
 void test_monotonic_backwards_timestamp_guard() {
@@ -1107,15 +1123,10 @@ void test_expire_active_lifecycle() {
     CHECK(!max_et.state().active);
 }
 
-void test_mid_hold_switching_lasers_hearts_and_metadata_parity() {
-    // 11. Direct unrelated mid-hold switching, 1-hand RockOn (None) + 2-hand Lasers flicker vs expiry,
-    //     update()-driven Lasers & Hearts firing, and full label/emoji/alias parity
+// Direct mid-hold switching between unrelated gestures (ThumbsUp -> Balloons) restarts hold timer
+void test_switch_during_a_hold() {
     const auto tu1 = make_thumbs_up(350.0f, 360.0f);
     const auto pc1 = make_peace(350.0f, 360.0f);
-    const auto rk1 = make_rock_on(350.0f, 360.0f);
-    const auto rk2 = make_rock_on(850.0f, 360.0f);
-    const auto [hl, hr] = make_two_hand_heart(640.0f, 360.0f);
-
     ReactionConfig cfg;
     cfg.hold_ms = 600;
     cfg.flicker_ms = 250;
@@ -1123,160 +1134,174 @@ void test_mid_hold_switching_lasers_hearts_and_metadata_parity() {
     cfg.duration_ms = 1200;
     cfg.release_ms = 250;
 
-    // (a) Direct mid-hold switching between unrelated gestures (ThumbsUp -> Balloons) restarts hold timer
-    {
-        ReactionTrigger sw(cfg);
-        auto s0 = sw.update({tu1}, 1280, 720, 1000);
-        CHECK(!s0.active && s0.candidate_id == "thumbs_up" && s0.hold_progress == 0.0f);
-        auto s1 = sw.update({tu1}, 1280, 720, 1400);
-        CHECK(!s1.active && s1.candidate_id == "thumbs_up" && s1.hold_progress > 0.6f);
+    ReactionTrigger sw(cfg);
+    auto s0 = sw.update({tu1}, 1280, 720, 1000);
+    CHECK(!s0.active && s0.candidate_id == "thumbs_up" && s0.hold_progress == 0.0f);
+    auto s1 = sw.update({tu1}, 1280, 720, 1400);
+    CHECK(!s1.active && s1.candidate_id == "thumbs_up" && s1.hold_progress > 0.6f);
 
-        auto s2 = sw.update({pc1}, 1280, 720, 1450);
-        CHECK(!s2.active && s2.candidate_id == "balloons" && s2.hold_progress == 0.0f);
+    auto s2 = sw.update({pc1}, 1280, 720, 1450);
+    CHECK(!s2.active && s2.candidate_id == "balloons" && s2.hold_progress == 0.0f);
 
-        auto s3 = sw.update({pc1}, 1280, 720, 1950);
-        CHECK(!s3.active && s3.candidate_id == "balloons" && s3.trigger_id == 0);
+    auto s3 = sw.update({pc1}, 1280, 720, 1950);
+    CHECK(!s3.active && s3.candidate_id == "balloons" && s3.trigger_id == 0);
 
-        auto s4 = sw.update({pc1}, 1280, 720, 2050);
-        CHECK(s4.active && s4.reaction == ReactionKind::Balloons && s4.trigger_id == 1);
-        CHECK(s4.reaction_id == "balloons" && s4.label == "Balloons" && s4.emoji == "🎈");
+    auto s4 = sw.update({pc1}, 1280, 720, 2050);
+    CHECK(s4.active && s4.reaction == ReactionKind::Balloons && s4.trigger_id == 1);
+    CHECK(s4.reaction_id == "balloons" && s4.label == "Balloons" && s4.emoji == "🎈");
+}
+
+// Single-hand RockOn (None) + 2-hand Lasers -> 1-hand RockOn flicker tolerance vs expiry
+void test_lasers_flicker() {
+    const auto rk1 = make_rock_on(350.0f, 360.0f);
+    const auto rk2 = make_rock_on(850.0f, 360.0f);
+    ReactionConfig cfg;
+    cfg.hold_ms = 600;
+    cfg.flicker_ms = 250;
+    cfg.cooldown_ms = 1500;
+    cfg.duration_ms = 1200;
+    cfg.release_ms = 250;
+
+    CHECK(detect_reaction_candidate({rk1}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({rk2}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({rk1, rk2}) == ReactionKind::Lasers);
+
+    ReactionTrigger t_lasers(cfg);
+    auto l0 = t_lasers.update({rk1}, 1280, 720, 900);
+    CHECK(!l0.active && l0.candidate_id == "none" && l0.hands_detected == 1 &&
+          l0.hand_poses.size() == 1 && l0.hand_poses[0] == "rock_on");
+
+    auto l1 = t_lasers.update({rk1, rk2}, 1280, 720, 1000);
+    CHECK(!l1.active && l1.candidate_id == "lasers" && l1.hold_progress == 0.0f);
+    auto l2 = t_lasers.update({rk1, rk2}, 1280, 720, 1450);
+    CHECK(!l2.active && l2.candidate_id == "lasers" && l2.hold_progress > 0.7f);
+
+    auto l_flick = t_lasers.update({rk1}, 1280, 720, 1650);
+    CHECK(!l_flick.active && l_flick.trigger_id == 0 && l_flick.candidate_id == "lasers");
+    CHECK(l_flick.hands_detected == 1 && l_flick.hand_poses.size() == 1 &&
+          l_flick.hand_poses[0] == "rock_on");
+
+    auto l_fire = t_lasers.update({rk1, rk2}, 1280, 720, 1680);
+    CHECK(l_fire.active && l_fire.reaction == ReactionKind::Lasers && l_fire.trigger_id == 1);
+    CHECK(l_fire.reaction_id == "lasers" && l_fire.label == "Lasers" && l_fire.emoji == "🤘");
+
+    ReactionTrigger t_lexp(cfg);
+    CHECK(t_lexp.update({rk1, rk2}, 1280, 720, 1000).candidate_id == "lasers");
+    CHECK(t_lexp.update({rk1, rk2}, 1280, 720, 1300).hold_progress > 0.45f);
+    auto l_exp = t_lexp.update({rk1}, 1280, 720, 1551);
+    CHECK(!l_exp.active && l_exp.candidate_id == "none" && l_exp.hold_progress == 0.0f);
+    CHECK(l_exp.hands_detected == 1 && l_exp.hand_poses[0] == "rock_on");
+
+    auto l_re = t_lexp.update({rk1, rk2}, 1280, 720, 1600);
+    CHECK(!l_re.active && l_re.candidate_id == "lasers" && l_re.hold_progress == 0.0f);
+    CHECK(!t_lexp.update({rk1, rk2}, 1280, 720, 2199).active);
+    auto l_re_fire = t_lexp.update({rk1, rk2}, 1280, 720, 2200);
+    CHECK(l_re_fire.active && l_re_fire.reaction == ReactionKind::Lasers && l_re_fire.trigger_id == 1);
+}
+
+// update()-driven Hearts firing (with mid-hold 1-hand flicker tolerance & expiry)
+void test_hearts_flicker() {
+    const auto [hl, hr] = make_two_hand_heart(640.0f, 360.0f);
+    ReactionConfig cfg;
+    cfg.hold_ms = 600;
+    cfg.flicker_ms = 250;
+    cfg.cooldown_ms = 1500;
+    cfg.duration_ms = 1200;
+    cfg.release_ms = 250;
+
+    ReactionTrigger t_hearts(cfg);
+    auto h0 = t_hearts.update({hl, hr}, 1280, 720, 1000);
+    CHECK(!h0.active && h0.candidate_id == "hearts" && h0.hold_progress == 0.0f);
+    auto h1 = t_hearts.update({hl, hr}, 1280, 720, 1400);
+    CHECK(!h1.active && h1.candidate_id == "hearts" && h1.hold_progress > 0.5f);
+    auto h_flick = t_hearts.update({hl}, 1280, 720, 1550);
+    CHECK(!h_flick.active && h_flick.candidate_id == "hearts" && h_flick.trigger_id == 0);
+    auto h_fire = t_hearts.update({hl, hr}, 1280, 720, 1620);
+    CHECK(h_fire.active && h_fire.reaction == ReactionKind::Hearts && h_fire.trigger_id == 1);
+    CHECK(h_fire.reaction_id == "hearts" && h_fire.label == "Hearts" && h_fire.emoji == "❤️");
+
+    ReactionTrigger t_hexp(cfg);
+    CHECK(t_hexp.update({hl, hr}, 1280, 720, 2000).candidate_id == "hearts");
+    CHECK(t_hexp.update({hl, hr}, 1280, 720, 2300).hold_progress > 0.45f);
+    auto h_exp = t_hexp.update({hl}, 1280, 720, 2551);
+    CHECK(!h_exp.active && h_exp.candidate_id == "none" && h_exp.hold_progress == 0.0f);
+}
+
+// Complete reaction_id_str() / reaction_label_str() / reaction_emoji_str() / parse_reaction_name() parity
+void test_reaction_names() {
+    struct ReactionMeta {
+        ReactionKind kind;
+        const char* id;
+        const char* label;
+        const char* emoji;
+    };
+    const ReactionMeta table[] = {
+        {ReactionKind::None, "none", "", ""},
+        {ReactionKind::ThumbsUp, "thumbs_up", "Thumbs Up", "👍"},
+        {ReactionKind::ThumbsDown, "thumbs_down", "Thumbs Down", "👎"},
+        {ReactionKind::Fireworks, "fireworks", "Fireworks", "🎆"},
+        {ReactionKind::Rain, "rain", "Rain", "🌧️"},
+        {ReactionKind::Balloons, "balloons", "Balloons", "🎈"},
+        {ReactionKind::Confetti, "confetti", "Confetti", "🎉"},
+        {ReactionKind::Hearts, "hearts", "Hearts", "❤️"},
+        {ReactionKind::Lasers, "lasers", "Lasers", "🤘"},
+    };
+    for (const auto& m : table) {
+        CHECK(std::string(reaction_id_str(m.kind)) == m.id);
+        CHECK(std::string(reaction_label_str(m.kind)) == m.label);
+        CHECK(std::string(reaction_emoji_str(m.kind)) == m.emoji);
+        ReactionKind parsed = ReactionKind::None;
+        if (m.kind == ReactionKind::None) {
+            CHECK(!parse_reaction_name(m.id, parsed));
+        } else {
+            CHECK(parse_reaction_name(m.id, parsed) && parsed == m.kind);
+        }
+    }
+    const auto out_of_range = static_cast<ReactionKind>(99);
+    CHECK(std::string(reaction_id_str(out_of_range)) == "none");
+    CHECK(std::string(reaction_label_str(out_of_range)).empty());
+    CHECK(std::string(reaction_emoji_str(out_of_range)).empty());
+
+    const std::pair<const char*, ReactionKind> aliases[] = {
+        {"thumbs_up", ReactionKind::ThumbsUp},
+        {"thumbsup", ReactionKind::ThumbsUp},
+        {"ThumbsUp", ReactionKind::ThumbsUp},
+        {"like", ReactionKind::ThumbsUp},
+        {"LIKE", ReactionKind::ThumbsUp},
+        {"thumbs_down", ReactionKind::ThumbsDown},
+        {"thumbsdown", ReactionKind::ThumbsDown},
+        {"ThumbsDown", ReactionKind::ThumbsDown},
+        {"dislike", ReactionKind::ThumbsDown},
+        {"DISLIKE", ReactionKind::ThumbsDown},
+        {"fireworks", ReactionKind::Fireworks},
+        {"FiReWoRkS", ReactionKind::Fireworks},
+        {"rain", ReactionKind::Rain},
+        {"storm", ReactionKind::Rain},
+        {"StOrM", ReactionKind::Rain},
+        {"balloons", ReactionKind::Balloons},
+        {"peace", ReactionKind::Balloons},
+        {"PEACE", ReactionKind::Balloons},
+        {"confetti", ReactionKind::Confetti},
+        {"CONFETTI", ReactionKind::Confetti},
+        {"hearts", ReactionKind::Hearts},
+        {"heart", ReactionKind::Hearts},
+        {"HeArT", ReactionKind::Hearts},
+        {"lasers", ReactionKind::Lasers},
+        {"laser", ReactionKind::Lasers},
+        {"LASER", ReactionKind::Lasers},
+        {"rock", ReactionKind::Lasers},
+        {"RoCk", ReactionKind::Lasers},
+    };
+    for (const auto& [alias, expected] : aliases) {
+        ReactionKind parsed = ReactionKind::None;
+        CHECK(parse_reaction_name(alias, parsed));
+        CHECK(parsed == expected);
     }
 
-    // (b) Single-hand RockOn (None) + 2-hand Lasers -> 1-hand RockOn flicker tolerance vs expiry
-    {
-        CHECK(detect_reaction_candidate({rk1}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({rk2}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({rk1, rk2}) == ReactionKind::Lasers);
-
-        ReactionTrigger t_lasers(cfg);
-        auto l0 = t_lasers.update({rk1}, 1280, 720, 900);
-        CHECK(!l0.active && l0.candidate_id == "none" && l0.hands_detected == 1 &&
-              l0.hand_poses.size() == 1 && l0.hand_poses[0] == "rock_on");
-
-        auto l1 = t_lasers.update({rk1, rk2}, 1280, 720, 1000);
-        CHECK(!l1.active && l1.candidate_id == "lasers" && l1.hold_progress == 0.0f);
-        auto l2 = t_lasers.update({rk1, rk2}, 1280, 720, 1450);
-        CHECK(!l2.active && l2.candidate_id == "lasers" && l2.hold_progress > 0.7f);
-
-        auto l_flick = t_lasers.update({rk1}, 1280, 720, 1650);
-        CHECK(!l_flick.active && l_flick.trigger_id == 0 && l_flick.candidate_id == "lasers");
-        CHECK(l_flick.hands_detected == 1 && l_flick.hand_poses.size() == 1 &&
-              l_flick.hand_poses[0] == "rock_on");
-
-        auto l_fire = t_lasers.update({rk1, rk2}, 1280, 720, 1680);
-        CHECK(l_fire.active && l_fire.reaction == ReactionKind::Lasers && l_fire.trigger_id == 1);
-        CHECK(l_fire.reaction_id == "lasers" && l_fire.label == "Lasers" && l_fire.emoji == "🤘");
-
-        ReactionTrigger t_lexp(cfg);
-        CHECK(t_lexp.update({rk1, rk2}, 1280, 720, 1000).candidate_id == "lasers");
-        CHECK(t_lexp.update({rk1, rk2}, 1280, 720, 1300).hold_progress > 0.45f);
-        auto l_exp = t_lexp.update({rk1}, 1280, 720, 1551);
-        CHECK(!l_exp.active && l_exp.candidate_id == "none" && l_exp.hold_progress == 0.0f);
-        CHECK(l_exp.hands_detected == 1 && l_exp.hand_poses[0] == "rock_on");
-
-        auto l_re = t_lexp.update({rk1, rk2}, 1280, 720, 1600);
-        CHECK(!l_re.active && l_re.candidate_id == "lasers" && l_re.hold_progress == 0.0f);
-        CHECK(!t_lexp.update({rk1, rk2}, 1280, 720, 2199).active);
-        auto l_re_fire = t_lexp.update({rk1, rk2}, 1280, 720, 2200);
-        CHECK(l_re_fire.active && l_re_fire.reaction == ReactionKind::Lasers && l_re_fire.trigger_id == 1);
-    }
-
-    // (c) update()-driven Hearts firing (with mid-hold 1-hand flicker tolerance & expiry)
-    {
-        ReactionTrigger t_hearts(cfg);
-        auto h0 = t_hearts.update({hl, hr}, 1280, 720, 1000);
-        CHECK(!h0.active && h0.candidate_id == "hearts" && h0.hold_progress == 0.0f);
-        auto h1 = t_hearts.update({hl, hr}, 1280, 720, 1400);
-        CHECK(!h1.active && h1.candidate_id == "hearts" && h1.hold_progress > 0.5f);
-        auto h_flick = t_hearts.update({hl}, 1280, 720, 1550);
-        CHECK(!h_flick.active && h_flick.candidate_id == "hearts" && h_flick.trigger_id == 0);
-        auto h_fire = t_hearts.update({hl, hr}, 1280, 720, 1620);
-        CHECK(h_fire.active && h_fire.reaction == ReactionKind::Hearts && h_fire.trigger_id == 1);
-        CHECK(h_fire.reaction_id == "hearts" && h_fire.label == "Hearts" && h_fire.emoji == "❤️");
-
-        ReactionTrigger t_hexp(cfg);
-        CHECK(t_hexp.update({hl, hr}, 1280, 720, 2000).candidate_id == "hearts");
-        CHECK(t_hexp.update({hl, hr}, 1280, 720, 2300).hold_progress > 0.45f);
-        auto h_exp = t_hexp.update({hl}, 1280, 720, 2551);
-        CHECK(!h_exp.active && h_exp.candidate_id == "none" && h_exp.hold_progress == 0.0f);
-    }
-
-    // (d) Complete reaction_id_str() / reaction_label_str() / reaction_emoji_str() / parse_reaction_name() parity
-    {
-        struct ReactionMeta {
-            ReactionKind kind;
-            const char* id;
-            const char* label;
-            const char* emoji;
-        };
-        const ReactionMeta table[] = {
-            {ReactionKind::None, "none", "", ""},
-            {ReactionKind::ThumbsUp, "thumbs_up", "Thumbs Up", "👍"},
-            {ReactionKind::ThumbsDown, "thumbs_down", "Thumbs Down", "👎"},
-            {ReactionKind::Fireworks, "fireworks", "Fireworks", "🎆"},
-            {ReactionKind::Rain, "rain", "Rain", "🌧️"},
-            {ReactionKind::Balloons, "balloons", "Balloons", "🎈"},
-            {ReactionKind::Confetti, "confetti", "Confetti", "🎉"},
-            {ReactionKind::Hearts, "hearts", "Hearts", "❤️"},
-            {ReactionKind::Lasers, "lasers", "Lasers", "🤘"},
-        };
-        for (const auto& m : table) {
-            CHECK(std::string(reaction_id_str(m.kind)) == m.id);
-            CHECK(std::string(reaction_label_str(m.kind)) == m.label);
-            CHECK(std::string(reaction_emoji_str(m.kind)) == m.emoji);
-            ReactionKind parsed = ReactionKind::None;
-            if (m.kind == ReactionKind::None) {
-                CHECK(!parse_reaction_name(m.id, parsed));
-            } else {
-                CHECK(parse_reaction_name(m.id, parsed) && parsed == m.kind);
-            }
-        }
-        const auto out_of_range = static_cast<ReactionKind>(99);
-        CHECK(std::string(reaction_id_str(out_of_range)) == "none");
-        CHECK(std::string(reaction_label_str(out_of_range)).empty());
-        CHECK(std::string(reaction_emoji_str(out_of_range)).empty());
-
-        const std::pair<const char*, ReactionKind> aliases[] = {
-            {"thumbs_up", ReactionKind::ThumbsUp},
-            {"thumbsup", ReactionKind::ThumbsUp},
-            {"ThumbsUp", ReactionKind::ThumbsUp},
-            {"like", ReactionKind::ThumbsUp},
-            {"LIKE", ReactionKind::ThumbsUp},
-            {"thumbs_down", ReactionKind::ThumbsDown},
-            {"thumbsdown", ReactionKind::ThumbsDown},
-            {"ThumbsDown", ReactionKind::ThumbsDown},
-            {"dislike", ReactionKind::ThumbsDown},
-            {"DISLIKE", ReactionKind::ThumbsDown},
-            {"fireworks", ReactionKind::Fireworks},
-            {"FiReWoRkS", ReactionKind::Fireworks},
-            {"rain", ReactionKind::Rain},
-            {"storm", ReactionKind::Rain},
-            {"StOrM", ReactionKind::Rain},
-            {"balloons", ReactionKind::Balloons},
-            {"peace", ReactionKind::Balloons},
-            {"PEACE", ReactionKind::Balloons},
-            {"confetti", ReactionKind::Confetti},
-            {"CONFETTI", ReactionKind::Confetti},
-            {"hearts", ReactionKind::Hearts},
-            {"heart", ReactionKind::Hearts},
-            {"HeArT", ReactionKind::Hearts},
-            {"lasers", ReactionKind::Lasers},
-            {"laser", ReactionKind::Lasers},
-            {"LASER", ReactionKind::Lasers},
-            {"rock", ReactionKind::Lasers},
-            {"RoCk", ReactionKind::Lasers},
-        };
-        for (const auto& [alias, expected] : aliases) {
-            ReactionKind parsed = ReactionKind::None;
-            CHECK(parse_reaction_name(alias, parsed));
-            CHECK(parsed == expected);
-        }
-
-        for (const char* invalid : {"", "none", "NONE", "thumbs up", " lasers ", "hearts!", "unknown"}) {
-            ReactionKind sentinel = ReactionKind::Confetti;
-            CHECK(!parse_reaction_name(invalid, sentinel));
-            CHECK(sentinel == ReactionKind::Confetti);
-        }
+    for (const char* invalid : {"", "none", "NONE", "thumbs up", " lasers ", "hearts!", "unknown"}) {
+        ReactionKind sentinel = ReactionKind::Confetti;
+        CHECK(!parse_reaction_name(invalid, sentinel));
+        CHECK(sentinel == ReactionKind::Confetti);
     }
 }
 
@@ -1387,9 +1412,109 @@ void test_trigger_manual_normalization_and_watermark() {
     }
 }
 
-void test_thumb_geometric_gates_and_mixed_rock_on_fallback() {
-    // 13. ThumbsUp/ThumbsDown geometric rejection gates (-> Fist)
-    //     and mixed 2-hand {RockOn, ThumbsUp/ThumbsDown/Peace} fallback in both hand orders
+// ThumbsUp isolated geometric rejection gates -> HandPose::Fist
+void test_not_quite_thumbs_up() {
+    CHECK(classify_hand_pose(make_thumbs_up(400.0f, 360.0f)) == HandPose::ThumbsUp);
+
+    {
+        HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
+        h.points[1] = {376.0f, 340.0f, 0.0f};
+        h.points[2] = {376.0f, 300.0f, 0.0f};
+        h.points[3] = {376.0f, 275.0f, 0.0f};
+        h.points[4] = {376.0f, 258.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
+        h.points[1] = {310.0f, 338.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
+        h.points[1] = {372.0f, 390.0f, 0.0f};
+        h.points[2] = {372.0f, 355.0f, 0.0f};
+        h.points[3] = {372.0f, 310.0f, 0.0f};
+        h.points[4] = {372.0f, 276.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
+        h.points[1] = {436.0f, 405.0f, 0.0f};
+        h.points[2] = {436.0f, 360.0f, 0.0f};
+        h.points[3] = {436.0f, 310.0f, 0.0f};
+        h.points[4] = {436.0f, 275.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
+        h.points[1] = {330.0f, 415.0f, 0.0f};
+        h.points[2] = {330.0f, 365.0f, 0.0f};
+        h.points[3] = {330.0f, 315.0f, 0.0f};
+        h.points[4] = {330.0f, 285.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        h.points[4].y = 280.0f;
+        CHECK(classify_hand_pose(h) == HandPose::ThumbsUp);
+    }
+    {
+        HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
+        h.points[3].y = 250.0f;
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+}
+
+// ThumbsDown isolated geometric rejection gates -> HandPose::Fist
+void test_not_quite_thumbs_down() {
+    CHECK(classify_hand_pose(make_thumbs_down(400.0f, 360.0f)) == HandPose::ThumbsDown);
+
+    {
+        HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
+        h.points[1] = {376.0f, 410.0f, 0.0f};
+        h.points[2] = {376.0f, 430.0f, 0.0f};
+        h.points[3] = {376.0f, 444.0f, 0.0f};
+        h.points[4] = {376.0f, 458.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
+        h.points[1] = {310.0f, 378.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
+        h.points[1] = {372.0f, 315.0f, 0.0f};
+        h.points[2] = {372.0f, 355.0f, 0.0f};
+        h.points[3] = {372.0f, 385.0f, 0.0f};
+        h.points[4] = {372.0f, 394.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+    {
+        HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
+        h.points[1] = {330.0f, 300.0f, 0.0f};
+        h.points[2] = {330.0f, 340.0f, 0.0f};
+        h.points[3] = {330.0f, 375.0f, 0.0f};
+        h.points[4] = {330.0f, 387.0f, 0.0f};
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        h.points[4].y = 391.0f;
+        CHECK(classify_hand_pose(h) == HandPose::ThumbsDown);
+    }
+    {
+        HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
+        h.points[3].y = 465.0f;
+        CHECK(classify_hand_pose(h) == HandPose::Fist);
+        CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
+    }
+}
+
+// Mixed 2-hand {RockOn, ThumbsUp/ThumbsDown/Peace} fallback in both hand orders
+void test_rock_on_with_another_pose() {
     const auto tu1 = make_thumbs_up(350.0f, 360.0f);
     const auto tu2 = make_thumbs_up(850.0f, 360.0f);
     const auto td1 = make_thumbs_down(350.0f, 360.0f);
@@ -1399,245 +1524,254 @@ void test_thumb_geometric_gates_and_mixed_rock_on_fallback() {
     const auto rk1 = make_rock_on(350.0f, 360.0f);
     const auto rk2 = make_rock_on(850.0f, 360.0f);
 
-    // (a) ThumbsUp isolated geometric rejection gates -> HandPose::Fist
-    {
-        CHECK(classify_hand_pose(make_thumbs_up(400.0f, 360.0f)) == HandPose::ThumbsUp);
+    CHECK(detect_reaction_candidate({rk1, tu2}) == ReactionKind::ThumbsUp);
+    CHECK(detect_reaction_candidate({tu1, rk2}) == ReactionKind::ThumbsUp);
+    CHECK(detect_reaction_candidate({rk1, td2}) == ReactionKind::ThumbsDown);
+    CHECK(detect_reaction_candidate({td1, rk2}) == ReactionKind::ThumbsDown);
+    CHECK(detect_reaction_candidate({rk1, pc2}) == ReactionKind::Balloons);
+    CHECK(detect_reaction_candidate({pc1, rk2}) == ReactionKind::Balloons);
 
-        {
-            HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
-            h.points[1] = {376.0f, 340.0f, 0.0f};
-            h.points[2] = {376.0f, 300.0f, 0.0f};
-            h.points[3] = {376.0f, 275.0f, 0.0f};
-            h.points[4] = {376.0f, 258.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
-            h.points[1] = {310.0f, 338.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
-            h.points[1] = {372.0f, 390.0f, 0.0f};
-            h.points[2] = {372.0f, 355.0f, 0.0f};
-            h.points[3] = {372.0f, 310.0f, 0.0f};
-            h.points[4] = {372.0f, 276.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
-            h.points[1] = {436.0f, 405.0f, 0.0f};
-            h.points[2] = {436.0f, 360.0f, 0.0f};
-            h.points[3] = {436.0f, 310.0f, 0.0f};
-            h.points[4] = {436.0f, 275.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
-            h.points[1] = {330.0f, 415.0f, 0.0f};
-            h.points[2] = {330.0f, 365.0f, 0.0f};
-            h.points[3] = {330.0f, 315.0f, 0.0f};
-            h.points[4] = {330.0f, 285.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            h.points[4].y = 280.0f;
-            CHECK(classify_hand_pose(h) == HandPose::ThumbsUp);
-        }
-        {
-            HandLandmarks h = make_thumbs_up(400.0f, 360.0f);
-            h.points[3].y = 250.0f;
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-    }
+    const auto palm2 = make_open_palm(850.0f, 360.0f);
+    const auto fist2 = make_fist(850.0f, 360.0f);
+    const auto unk2 = make_unknown_pose(850.0f, 360.0f);
+    CHECK(detect_reaction_candidate({rk1, palm2}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({palm2, rk1}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({rk1, fist2}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({fist2, rk1}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({rk1, unk2}) == ReactionKind::None);
+    CHECK(detect_reaction_candidate({unk2, rk1}) == ReactionKind::None);
 
-    // (b) ThumbsDown isolated geometric rejection gates -> HandPose::Fist
-    {
-        CHECK(classify_hand_pose(make_thumbs_down(400.0f, 360.0f)) == HandPose::ThumbsDown);
-
-        {
-            HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
-            h.points[1] = {376.0f, 410.0f, 0.0f};
-            h.points[2] = {376.0f, 430.0f, 0.0f};
-            h.points[3] = {376.0f, 444.0f, 0.0f};
-            h.points[4] = {376.0f, 458.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
-            h.points[1] = {310.0f, 378.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
-            h.points[1] = {372.0f, 315.0f, 0.0f};
-            h.points[2] = {372.0f, 355.0f, 0.0f};
-            h.points[3] = {372.0f, 385.0f, 0.0f};
-            h.points[4] = {372.0f, 394.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-        {
-            HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
-            h.points[1] = {330.0f, 300.0f, 0.0f};
-            h.points[2] = {330.0f, 340.0f, 0.0f};
-            h.points[3] = {330.0f, 375.0f, 0.0f};
-            h.points[4] = {330.0f, 387.0f, 0.0f};
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            h.points[4].y = 391.0f;
-            CHECK(classify_hand_pose(h) == HandPose::ThumbsDown);
-        }
-        {
-            HandLandmarks h = make_thumbs_down(400.0f, 360.0f);
-            h.points[3].y = 465.0f;
-            CHECK(classify_hand_pose(h) == HandPose::Fist);
-            CHECK(detect_reaction_candidate({h}) == ReactionKind::None);
-        }
-    }
-
-    // (c) Mixed 2-hand {RockOn, ThumbsUp/ThumbsDown/Peace} fallback in both hand orders
-    {
-        CHECK(detect_reaction_candidate({rk1, tu2}) == ReactionKind::ThumbsUp);
-        CHECK(detect_reaction_candidate({tu1, rk2}) == ReactionKind::ThumbsUp);
-        CHECK(detect_reaction_candidate({rk1, td2}) == ReactionKind::ThumbsDown);
-        CHECK(detect_reaction_candidate({td1, rk2}) == ReactionKind::ThumbsDown);
-        CHECK(detect_reaction_candidate({rk1, pc2}) == ReactionKind::Balloons);
-        CHECK(detect_reaction_candidate({pc1, rk2}) == ReactionKind::Balloons);
-
-        const auto palm2 = make_open_palm(850.0f, 360.0f);
-        const auto fist2 = make_fist(850.0f, 360.0f);
-        const auto unk2 = make_unknown_pose(850.0f, 360.0f);
-        CHECK(detect_reaction_candidate({rk1, palm2}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({palm2, rk1}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({rk1, fist2}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({fist2, rk1}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({rk1, unk2}) == ReactionKind::None);
-        CHECK(detect_reaction_candidate({unk2, rk1}) == ReactionKind::None);
-
-        ReactionTrigger t_mix;
-        const auto m_ab = t_mix.update({rk1, pc2}, 1280, 720, 1000);
-        CHECK(m_ab.hands_detected == 2 && m_ab.candidate_id == "balloons");
-        CHECK(m_ab.hand_poses.size() == 2 &&
-              m_ab.hand_poses[0] == "rock_on" && m_ab.hand_poses[1] == "peace");
-        const auto m_ba = t_mix.update({pc1, rk2}, 1280, 720, 1033);
-        CHECK(m_ba.hands_detected == 2 && m_ba.candidate_id == "balloons");
-        CHECK(m_ba.hand_poses.size() == 2 &&
-              m_ba.hand_poses[0] == "peace" && m_ba.hand_poses[1] == "rock_on");
-    }
+    ReactionTrigger t_mix;
+    const auto m_ab = t_mix.update({rk1, pc2}, 1280, 720, 1000);
+    CHECK(m_ab.hands_detected == 2 && m_ab.candidate_id == "balloons");
+    CHECK(m_ab.hand_poses.size() == 2 &&
+          m_ab.hand_poses[0] == "rock_on" && m_ab.hand_poses[1] == "peace");
+    const auto m_ba = t_mix.update({pc1, rk2}, 1280, 720, 1033);
+    CHECK(m_ba.hands_detected == 2 && m_ba.candidate_id == "balloons");
+    CHECK(m_ba.hand_poses.size() == 2 &&
+          m_ba.hand_poses[0] == "peace" && m_ba.hand_poses[1] == "rock_on");
 }
 
-void test_monotonic_manual_cooldown_and_post_dropout_recovery() {
+// !had_prev backwards trigger_manual() enforces half-cooldown from monotonic effective_ms
+void test_late_manual_reaction() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
+    ReactionConfig cfg;
+    cfg.hold_ms = 300;
+    cfg.cooldown_ms = 2000;
+    cfg.duration_ms = 1000;
+    cfg.flicker_ms = 250;
+    cfg.release_ms = 200;
+    ReactionTrigger trig(cfg);
+
+    trig.update({}, 1280, 720, 5000);
+    const auto m = trig.trigger_manual(ReactionKind::Hearts, 1000);
+    CHECK(m.active && m.reaction == ReactionKind::Hearts && m.trigger_id == 1 && m.timestamp_ms == 5000);
+
+    // Cooldown lasts until 5000 + 2000/2 = 6000; gestures before 6000 stay blocked.
+    const auto blocked_mid = trig.update({tu1}, 1280, 720, 5500);
+    CHECK(blocked_mid.active && blocked_mid.hold_progress == 0.0f && blocked_mid.trigger_id == 1);
+    const auto blocked_edge = trig.update({tu1}, 1280, 720, 5999);
+    CHECK(blocked_edge.active && blocked_edge.hold_progress == 0.0f && blocked_edge.trigger_id == 1);
+
+    // At 6000 both active window and half-cooldown end; fresh hold starts and fires at 6300.
+    const auto start = trig.update({tu1}, 1280, 720, 6000);
+    CHECK(!start.active && start.candidate_id == "thumbs_up" &&
+          start.hold_progress == 0.0f && start.trigger_id == 1);
+    CHECK(!trig.update({tu1}, 1280, 720, 6299).active);
+    const auto fired = trig.update({tu1}, 1280, 720, 6300);
+    CHECK(fired.active && fired.reaction == ReactionKind::ThumbsUp && fired.trigger_id == 2);
+}
+
+// Expired post-dropout recovery restarts a fresh hold timer instead of firing immediately
+void test_new_hold_after_a_dropout() {
+    const auto pc1 = make_peace(350.0f, 360.0f);
+    ReactionConfig cfg;
+    cfg.hold_ms = 400;
+    cfg.cooldown_ms = 2000;
+    cfg.duration_ms = 1000;
+    cfg.flicker_ms = 250;
+    cfg.release_ms = 200;
+    ReactionTrigger trig(cfg);
+
+    CHECK(trig.update({pc1}, 1280, 720, 1000).candidate_id == "balloons");
+    CHECK(trig.update({pc1}, 1280, 720, 1150).hold_progress > 0.3f);
+    const auto drop = trig.update({}, 1280, 720, 1350);
+    CHECK(!drop.active && drop.candidate_id == "balloons");
+
+    // Returning at 1401 is 251 ms (> flicker_ms) after last-seen 1150 -> must restart hold timer.
+    const auto restart = trig.update({pc1}, 1280, 720, 1401);
+    CHECK(!restart.active && restart.trigger_id == 0 &&
+          restart.candidate_id == "balloons" && restart.hold_progress == 0.0f);
+    CHECK(!trig.update({pc1}, 1280, 720, 1800).active);
+    const auto fired = trig.update({pc1}, 1280, 720, 1801);
+    CHECK(fired.active && fired.reaction == ReactionKind::Balloons && fired.trigger_id == 1);
+}
+
+// Expired post-dropout 2-hand promotion does not fire instantaneously
+void test_no_promotion_after_a_dropout() {
     const auto tu1 = make_thumbs_up(350.0f, 360.0f);
     const auto tu2 = make_thumbs_up(850.0f, 360.0f);
+    ReactionConfig cfg;
+    cfg.hold_ms = 400;
+    cfg.cooldown_ms = 2000;
+    cfg.duration_ms = 1000;
+    cfg.flicker_ms = 250;
+    cfg.release_ms = 200;
+    ReactionTrigger trig(cfg);
+
+    CHECK(trig.update({tu1}, 1280, 720, 1000).candidate_id == "thumbs_up");
+    CHECK(trig.update({tu1}, 1280, 720, 1150).hold_progress > 0.3f);
+    const auto drop = trig.update({}, 1280, 720, 1350);
+    CHECK(!drop.active && drop.candidate_id == "thumbs_up");
+
+    // 2-hand promotion arriving at 1420 (> flicker_ms after 1150) starts a fresh hold timer.
+    const auto prom = trig.update({tu1, tu2}, 1280, 720, 1420);
+    CHECK(!prom.active && prom.trigger_id == 0 &&
+          prom.candidate_id == "fireworks" && prom.hold_progress == 0.0f);
+    CHECK(!trig.update({tu1, tu2}, 1280, 720, 1819).active);
+    const auto fired = trig.update({tu1, tu2}, 1280, 720, 1820);
+    CHECK(fired.active && fired.reaction == ReactionKind::Fireworks && fired.trigger_id == 1);
+}
+
+// Steady hold across intervals > flicker_ms with no intermediate None dropout still fires
+void test_hold_with_rare_updates() {
+    const auto tu1 = make_thumbs_up(350.0f, 360.0f);
     const auto pc1 = make_peace(350.0f, 360.0f);
     const auto pc2 = make_peace(850.0f, 360.0f);
 
-    // (a) !had_prev backwards trigger_manual() enforces half-cooldown from monotonic effective_ms
-    {
+    ReactionConfig cfg;
+    cfg.hold_ms = 750;
+    cfg.cooldown_ms = 2000;
+    cfg.duration_ms = 1000;
+    cfg.flicker_ms = 200;
+    cfg.release_ms = 200;
+    ReactionTrigger trig(cfg);
+
+    CHECK(trig.update({tu1}, 1280, 720, 1000).candidate_id == "thumbs_up");
+    const auto mid = trig.update({tu1}, 1280, 720, 1400);
+    CHECK(!mid.active && mid.candidate_id == "thumbs_up" && mid.hold_progress > 0.5f);
+    const auto fired = trig.update({tu1}, 1280, 720, 1750);
+    CHECK(fired.active && fired.reaction == ReactionKind::ThumbsUp && fired.trigger_id == 1);
+
+    // Also preserve seamless 1-hand -> 2-hand promotion across coarse intervals without None.
+    ReactionTrigger prom_trig(cfg);
+    CHECK(prom_trig.update({pc1}, 1280, 720, 1000).candidate_id == "balloons");
+    const auto p_mid = prom_trig.update({pc1, pc2}, 1280, 720, 1400);
+    CHECK(!p_mid.active && p_mid.candidate_id == "confetti" && p_mid.hold_progress > 0.5f);
+    const auto p_fired = prom_trig.update({pc1, pc2}, 1280, 720, 1750);
+    CHECK(p_fired.active && p_fired.reaction == ReactionKind::Confetti && p_fired.trigger_id == 1);
+}
+
+// Every value that --reaction-hold-ms and --reaction-cooldown-ms accept is used as given.
+void test_wide_hold_and_cooldown_values() {
+    const auto thumb = make_thumbs_up(350.0f, 360.0f);
+
+    ReactionConfig instant;
+    instant.hold_ms = 0;
+    instant.cooldown_ms = 0;
+    ReactionTrigger t0(instant);
+    CHECK(t0.update({}, 1280, 720, 900).hold_progress == 0.0f);
+    const auto first = t0.update({thumb}, 1280, 720, 1000);
+    CHECK(first.trigger_id == 1 && first.hold_progress == 1.0f);
+    // Without a cooldown the hand must still leave for release_ms before it can fire again.
+    CHECK(t0.update({thumb}, 1280, 720, 1100).trigger_id == 1);
+    CHECK(t0.update({}, 1280, 720, 1200).hold_progress == 0.0f);
+    CHECK(t0.update({}, 1280, 720, 1700).hold_progress == 0.0f);
+    CHECK(t0.update({thumb}, 1280, 720, 1800).trigger_id == 2);
+
+    ReactionConfig slow;
+    slow.hold_ms = 5000;
+    slow.cooldown_ms = 20000;
+    ReactionTrigger t1(slow);
+    t1.update({thumb}, 1280, 720, 0);
+    const auto at3 = t1.update({thumb}, 1280, 720, 3000);
+    CHECK(at3.trigger_id == 0 && std::abs(at3.hold_progress - 0.6f) < 1e-4f);
+    CHECK(t1.update({thumb}, 1280, 720, 5000).trigger_id == 1);
+    t1.update({}, 1280, 720, 5100);
+    t1.update({}, 1280, 720, 5700);
+    CHECK(t1.update({thumb}, 1280, 720, 24999).hold_progress == 0.0f);
+    t1.update({thumb}, 1280, 720, 25000);
+    CHECK(t1.update({thumb}, 1280, 720, 30000).trigger_id == 2);
+}
+
+// With --hand-skip above 1, one missed detection keeps a hold at any spacing; more start it again.
+void test_missed_detections_with_hand_skip() {
+    const auto thumb = make_thumbs_up(350.0f, 360.0f);
+    const auto thumb2 = make_thumbs_up(850.0f, 360.0f);
+    struct Case { int fps, skip; };
+    for (const Case c : {Case{15, 2}, Case{15, 5}, Case{15, 15}, Case{30, 5}, Case{30, 13}, Case{30, 30},
+                         Case{60, 13}, Case{60, 30}, Case{60, 60}}) {
         ReactionConfig cfg;
-        cfg.hold_ms = 300;
-        cfg.cooldown_ms = 2000;
-        cfg.duration_ms = 1000;
-        cfg.flicker_ms = 250;
-        cfg.release_ms = 200;
-        ReactionTrigger trig(cfg);
-
-        trig.update({}, 1280, 720, 5000);
-        const auto m = trig.trigger_manual(ReactionKind::Hearts, 1000);
-        CHECK(m.active && m.reaction == ReactionKind::Hearts && m.trigger_id == 1 && m.timestamp_ms == 5000);
-
-        // Cooldown lasts until 5000 + 2000/2 = 6000; gestures before 6000 stay blocked.
-        const auto blocked_mid = trig.update({tu1}, 1280, 720, 5500);
-        CHECK(blocked_mid.active && blocked_mid.hold_progress == 0.0f && blocked_mid.trigger_id == 1);
-        const auto blocked_edge = trig.update({tu1}, 1280, 720, 5999);
-        CHECK(blocked_edge.active && blocked_edge.hold_progress == 0.0f && blocked_edge.trigger_id == 1);
-
-        // At 6000 both active window and half-cooldown end; fresh hold starts and fires at 6300.
-        const auto start = trig.update({tu1}, 1280, 720, 6000);
-        CHECK(!start.active && start.candidate_id == "thumbs_up" &&
-              start.hold_progress == 0.0f && start.trigger_id == 1);
-        CHECK(!trig.update({tu1}, 1280, 720, 6299).active);
-        const auto fired = trig.update({tu1}, 1280, 720, 6300);
-        CHECK(fired.active && fired.reaction == ReactionKind::ThumbsUp && fired.trigger_id == 2);
+        cfg.sparse_detections = true;
+        cfg.hold_ms = 5000LL * c.skip / c.fps; // five detections
+        const auto at = [&](int i) { return 1000LL * i * c.skip / c.fps; };
+        // Detections 0-3 see nothing and the gesture starts at 4; `missed` ones from 6 on do not see it.
+        const auto fired_at = [&](int missed, const std::vector<HandLandmarks>& seen_when_missed) {
+            ReactionTrigger t(cfg);
+            for (int i = 0; i < 40; ++i) {
+                const bool miss = i >= 6 && i < 6 + missed;
+                const auto hands = i < 4 ? std::vector<HandLandmarks>{}
+                                   : miss ? seen_when_missed : std::vector<HandLandmarks>{thumb, thumb2};
+                if (t.update(hands, 1280, 720, at(i)).trigger_id > 0) return i;
+            }
+            return -1;
+        };
+        CHECK(fired_at(0, {}) == 9);
+        CHECK(fired_at(1, {}) == 9);
+        CHECK(fired_at(1, {thumb}) == 9); // one of the two hands missed
+        // Gone for several detections: a full hold after the return, never at once.
+        for (int missed = 2; missed < 12; ++missed) CHECK(fired_at(missed, {}) == 6 + missed + 5);
     }
 
-    // (b) Expired post-dropout recovery restarts a fresh hold timer instead of firing immediately
-    {
-        ReactionConfig cfg;
-        cfg.hold_ms = 400;
-        cfg.cooldown_ms = 2000;
-        cfg.duration_ms = 1000;
-        cfg.flicker_ms = 250;
-        cfg.release_ms = 200;
-        ReactionTrigger trig(cfg);
+    // The wait for a hand is limited even when detections are very rare.
+    ReactionConfig cfg;
+    cfg.sparse_detections = true;
+    ReactionTrigger rare(cfg);
+    for (const int64_t t : {0, 5000, 10000}) rare.update({}, 1280, 720, t);
+    rare.update({thumb}, 1280, 720, 15000);
+    rare.update({}, 1280, 720, 20000);
+    CHECK(rare.update({thumb}, 1280, 720, 25000).trigger_id == 0);
 
-        CHECK(trig.update({pc1}, 1280, 720, 1000).candidate_id == "balloons");
-        CHECK(trig.update({pc1}, 1280, 720, 1150).hold_progress > 0.3f);
-        const auto drop = trig.update({}, 1280, 720, 1350);
-        CHECK(!drop.active && drop.candidate_id == "balloons");
+    // One stall of the camera does not stretch the tolerance.
+    ReactionTrigger stalled(cfg);
+    for (const int64_t t : {0, 300}) stalled.update({}, 1280, 720, t);
+    stalled.update({thumb}, 1280, 720, 600);
+    CHECK(stalled.update({}, 1280, 720, 900).candidate_id == "thumbs_up");
+    CHECK(stalled.update({}, 1280, 720, 3300).candidate_id == "none"); // after 2400 ms without a detection
+    CHECK(stalled.update({thumb}, 1280, 720, 3600).trigger_id == 0);
 
-        // Returning at 1401 is 251 ms (> flicker_ms) after last-seen 1150 -> must restart hold timer.
-        const auto restart = trig.update({pc1}, 1280, 720, 1401);
-        CHECK(!restart.active && restart.trigger_id == 0 &&
-              restart.candidate_id == "balloons" && restart.hold_progress == 0.0f);
-        CHECK(!trig.update({pc1}, 1280, 720, 1800).active);
-        const auto fired = trig.update({pc1}, 1280, 720, 1801);
-        CHECK(fired.active && fired.reaction == ReactionKind::Balloons && fired.trigger_id == 1);
-    }
+    // Looking at every frame keeps the fixed tolerance.
+    cfg.sparse_detections = false;
+    ReactionTrigger every(cfg);
+    for (const int64_t t : {0, 200, 400}) every.update({}, 1280, 720, t);
+    every.update({thumb}, 1280, 720, 600);
+    CHECK(every.update({}, 1280, 720, 800).candidate_id == "thumbs_up");
+    CHECK(every.update({}, 1280, 720, 861).candidate_id == "none");
+}
 
-    // (c) Expired post-dropout 2-hand promotion does not fire instantaneously
-    {
-        ReactionConfig cfg;
-        cfg.hold_ms = 400;
-        cfg.cooldown_ms = 2000;
-        cfg.duration_ms = 1000;
-        cfg.flicker_ms = 250;
-        cfg.release_ms = 200;
-        ReactionTrigger trig(cfg);
+void test_camera_outage_during_a_gesture() {
+    const std::vector<HandLandmarks> thumbs_up{make_thumbs_up(320.0f, 240.0f)};
 
-        CHECK(trig.update({tu1}, 1280, 720, 1000).candidate_id == "thumbs_up");
-        CHECK(trig.update({tu1}, 1280, 720, 1150).hold_progress > 0.3f);
-        const auto drop = trig.update({}, 1280, 720, 1350);
-        CHECK(!drop.active && drop.candidate_id == "thumbs_up");
+    // Seen just before the camera was lost, a gesture must be held again afterwards
+    ReactionTrigger lost;
+    CHECK(lost.update(thumbs_up, 640, 480, 1000).candidate_id == "thumbs_up");
+    CHECK(lost.lose_hands(1100));
+    CHECK(lost.state().hands_detected == 0);
+    CHECK(!lost.lose_hands(2100)); // nothing new to tell
+    CHECK(!lost.update(thumbs_up, 640, 480, 5000).active);
+    CHECK(!lost.update(thumbs_up, 640, 480, 5700).active);
+    CHECK(lost.update(thumbs_up, 640, 480, 5750).active);
 
-        // 2-hand promotion arriving at 1420 (> flicker_ms after 1150) starts a fresh hold timer.
-        const auto prom = trig.update({tu1, tu2}, 1280, 720, 1420);
-        CHECK(!prom.active && prom.trigger_id == 0 &&
-              prom.candidate_id == "fireworks" && prom.hold_progress == 0.0f);
-        CHECK(!trig.update({tu1, tu2}, 1280, 720, 1819).active);
-        const auto fired = trig.update({tu1, tu2}, 1280, 720, 1820);
-        CHECK(fired.active && fired.reaction == ReactionKind::Fireworks && fired.trigger_id == 1);
-    }
+    // A running reaction still ends in time, with and without hands before the outage
+    CHECK(lost.lose_hands(5800) && lost.state().active);
+    CHECK(!lost.lose_hands(5750 + lost.config().duration_ms - 1));
+    CHECK(lost.lose_hands(5750 + lost.config().duration_ms) && !lost.state().active);
 
-    // (d) Steady hold across intervals > flicker_ms with no intermediate None dropout still fires
-    {
-        ReactionConfig cfg;
-        cfg.hold_ms = 750;
-        cfg.cooldown_ms = 2000;
-        cfg.duration_ms = 1000;
-        cfg.flicker_ms = 200;
-        cfg.release_ms = 200;
-        ReactionTrigger trig(cfg);
-
-        CHECK(trig.update({tu1}, 1280, 720, 1000).candidate_id == "thumbs_up");
-        const auto mid = trig.update({tu1}, 1280, 720, 1400);
-        CHECK(!mid.active && mid.candidate_id == "thumbs_up" && mid.hold_progress > 0.5f);
-        const auto fired = trig.update({tu1}, 1280, 720, 1750);
-        CHECK(fired.active && fired.reaction == ReactionKind::ThumbsUp && fired.trigger_id == 1);
-
-        // Also preserve seamless 1-hand -> 2-hand promotion across coarse intervals without None.
-        ReactionTrigger prom_trig(cfg);
-        CHECK(prom_trig.update({pc1}, 1280, 720, 1000).candidate_id == "balloons");
-        const auto p_mid = prom_trig.update({pc1, pc2}, 1280, 720, 1400);
-        CHECK(!p_mid.active && p_mid.candidate_id == "confetti" && p_mid.hold_progress > 0.5f);
-        const auto p_fired = prom_trig.update({pc1, pc2}, 1280, 720, 1750);
-        CHECK(p_fired.active && p_fired.reaction == ReactionKind::Confetti && p_fired.trigger_id == 1);
-    }
+    // Late frames are not an outage: a slow camera can still hold a gesture
+    ReactionTrigger slow;
+    slow.update(thumbs_up, 640, 480, 1000);
+    CHECK(!slow.expire_active(1500));
+    CHECK(slow.update(thumbs_up, 640, 480, 2000).active);
 }
 
 } // namespace
@@ -1649,15 +1783,41 @@ int main() {
     test_state_machine_hardening_and_edge_cases();
     test_open_palm_fist_unknown_aliases_and_heart_rejections();
     test_cooldown_duration_flicker_and_json_output();
-    test_non_finite_landmarks_promotions_and_escaping();
-    test_pose_rejections_invariance_clamps_and_int64_spans();
-    test_overlap_band_overflow_guards_and_manual_cooldown();
+    test_non_finite_landmarks();
+    test_rain_promotion();
+    test_confetti_promotion();
+    test_slow_demotion();
+    test_empty_frame_size();
+    test_huge_reaction_times();
+    test_reaction_json_escapes();
+    test_pose_rejections();
+    test_scale_and_mirror();
+    test_reaction_limits();
+    test_reaction_wide_timestamps();
+    test_overlap_band_and_huge_hands();
+    test_reaction_config_values();
+    test_manual_reaction_keeps_the_cooldown();
+    test_overlap_band_triggers_nothing();
+    test_manual_reaction_duration();
+    test_three_hands();
+    test_collapsed_and_huge_hands();
     test_monotonic_backwards_timestamp_guard();
     test_expire_active_lifecycle();
-    test_mid_hold_switching_lasers_hearts_and_metadata_parity();
+    test_switch_during_a_hold();
+    test_lasers_flicker();
+    test_hearts_flicker();
+    test_reaction_names();
     test_trigger_manual_normalization_and_watermark();
-    test_thumb_geometric_gates_and_mixed_rock_on_fallback();
-    test_monotonic_manual_cooldown_and_post_dropout_recovery();
+    test_not_quite_thumbs_up();
+    test_not_quite_thumbs_down();
+    test_rock_on_with_another_pose();
+    test_late_manual_reaction();
+    test_new_hold_after_a_dropout();
+    test_no_promotion_after_a_dropout();
+    test_hold_with_rare_updates();
+    test_wide_hold_and_cooldown_values();
+    test_missed_detections_with_hand_skip();
+    test_camera_outage_during_a_gesture();
 
     std::cout << "All 8 Apple hand gesture reaction & server tests passed!\n";
     return 0;

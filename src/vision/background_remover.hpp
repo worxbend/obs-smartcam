@@ -6,8 +6,13 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+
+namespace ncnn {
+class Net;
+}
 
 namespace ofe {
 
@@ -44,10 +49,12 @@ public:
 
     // Failed frames in a row before a model is given up or moved to the CPU.
     static constexpr int kMaxFailures = GpuFailover::kMaxFailures;
-    // For tests: the next `runs` model runs fail, like after a GPU error.
-    void fail_next_runs(int runs) { fail_runs_ = runs; }
 
 private:
+    // The next `runs` model runs fail, like after a GPU error. For tests, see tests/model_faults.hpp.
+    friend struct ModelFaults;
+    void fail_next_runs(int runs) { fail_runs_ = runs; }
+
     struct HumanSeg;
     struct Rvm;
     std::unique_ptr<HumanSeg> human_seg_;
@@ -59,6 +66,9 @@ private:
     std::chrono::steady_clock::time_point last_failure_{};
     int fail_runs_ = 0;
 
+    using LoadNet = std::function<bool(ncnn::Net& net, std::string& err)>;
+    // `load` is kept to repeat it on the CPU.
+    bool load_human_seg_net(const LoadNet& load, bool use_vulkan, int cpu_threads, std::string& err);
     template <typename Model>
     bool run(Model& model, const uint8_t* src, int width, int height, PersonMask& mask);
 };

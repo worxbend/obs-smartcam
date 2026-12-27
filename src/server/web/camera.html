@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OBS Auto-Framed Camera</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+  }
+  #fx-back, #fx-front {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    display: none;
+  }
+  #fx-back { z-index: 1; }
+  #stage {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+  }
+  #fx-front { z-index: 3; }
+  #stage.shape-circle {
+    clip-path: circle(min(50vw, 50vh) at 50% 50%);
+  }
+  #cam {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    object-position: center center;
+    background: transparent;
+  }
+  #cam.contain {
+    object-fit: contain;
+  }
+  #cam.mirror {
+    transform: scaleX(-1);
+  }
+  #watermark { position: absolute; display: none; pointer-events: none; }
+  #debug-hud {
+    position: fixed;
+    z-index: 5;
+    left: 12px;
+    top: 12px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(10, 12, 18, 0.78);
+    color: #b8f5c8;
+    font-size: 12px;
+    font-family: monospace;
+    line-height: 1.45;
+    white-space: pre-line;
+    display: none;
+    pointer-events: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  #debug-hud.show { display: block; }
+  #minimap {
+    position: fixed;
+    z-index: 5;
+    right: 12px;
+    bottom: 12px;
+    width: 176px;
+    height: 99px;
+    border-radius: 6px;
+    background: rgba(10, 12, 18, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    display: none;
+    pointer-events: none;
+  }
+  #minimap.show { display: block; }
+</style>
+</head>
+<body>
+<canvas id="fx-back"></canvas>
+<div id="stage">
+  <img id="cam" alt="OBS Auto-Framed Camera" />
+  <img id="watermark" src="/watermark.svg" alt="" />
+</div>
+<canvas id="fx-front"></canvas>
+<div id="debug-hud"></div>
+<canvas id="minimap" width="176" height="99"></canvas>
+<script>
+(() => {
+  // @include util.js
+  // @include live_events.js
+  // @include mask_engine.js
+  // @include motion_input.js
+
+  const params = new URLSearchParams(window.location.search);
+  const SHAPES = ["", "circle", "rounded", "fluid", "flame", "fireball"];
+  const PALETTE_KEYS = Object.keys(MASK_PALETTES);
+
+  let mirrorMode = params.get("mirror") === "1";
+  const containMode = params.get("fit") === "contain";
+  let shape = (params.get("shape") || "").toLowerCase();
+  if (!SHAPES.includes(shape)) shape = "";
+
+  const radiusParam = params.get("radius");
+  const debugMode = params.get("debug") === "1";
+  const fxSpeed = clamp(parseNum(params.get("speed"), 1.0), 0.05, 5.0);
+  const fxWobble = clamp(parseNum(params.get("wobble"), 0.055), 0.0, 0.22);
+  const fxIntensity = clamp(parseNum(params.get("intensity"), 1.0), 0.2, 2.5);
+  const motionEnabled = params.get("motion") !== "0";
+  const motionGain = clamp(parseNum(params.get("motionGain"), 1.0), 0.0, 3.0);
+  const borderParam = params.get("border");
+  const blobRadiusParam = params.get("blobRadius");
+
+  const defaultPalette = shape === "fluid" ? "blue" : "fire";
+  let paletteKey = (params.get("palette") || "").trim().toLowerCase();
+  if (!PALETTE_KEYS.includes(paletteKey)) paletteKey = defaultPalette;
+
+  function isDynamicShape(s) {
+    return s === "fluid" || s === "flame" || s === "fireball";
+  }
+
+  function borderEnabledFor(s) {
+    if (borderParam === "0") return false;
+    if (borderParam === "1") return true;
+    return s === "flame" || s === "fireball";
+  }
+
+  function baseRadiusFor(s) {
+    // Non-fluid shapes leave breathing room for rising flame tongues & fireball comet tails
+    const defaultRadius = s === "fluid" ? (borderEnabledFor(s) ? 0.42 : 0.45) : 0.36;
+    return clamp(parseNum(blobRadiusParam, defaultRadius), 0.20, 0.49);
+  }
+
+  const stage = document.getElementById("stage");
+  const cam = document.getElementById("cam");
+  const watermark = document.getElementById("watermark");
+  const fxBack = document.getElementById("fx-back");
+  const fxFront = document.getElementById("fx-front");
+  const backCtx = fxBack.getContext("2d", { alpha: true });
+  const frontCtx = fxFront.getContext("2d", { alpha: true });
+  const debugHud = document.getElementById("debug-hud");
+  const minimap = document.getElementById("minimap");
+  const miniCtx = minimap.getContext("2d");
+
+  if (containMode) cam.classList.add("contain");
+  if (mirrorMode) cam.classList.add("mirror");
+
+  let cw = 0, ch = 0, dpr = 1;
+  function resizeFx() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    const needFx = isDynamicShape(shape) && borderEnabledFor(shape);
+    cw = needFx ? Math.max(1, Math.floor(window.innerWidth * dpr)) : 0;
+    ch = needFx ? Math.max(1, Math.floor(window.innerHeight * dpr)) : 0;
+    if (fxBack.width !== cw || fxBack.height !== ch) {
+      fxBack.width = cw;
+      fxBack.height = ch;
+    }
+    if (fxFront.width !== cw || fxFront.height !== ch) {
+      fxFront.width = cw;
+      fxFront.height = ch;
+    }
+  }
+
+  function applyStaticShapeStyles() {
+    stage.classList.toggle("shape-circle", shape === "circle");
+    if (!isDynamicShape(shape)) {
+      stage.style.clipPath = "";
+      fxBack.style.display = "none";
+      fxFront.style.display = "none";
+    } else {
+      const showFx = borderEnabledFor(shape);
+      fxBack.style.display = showFx ? "block" : "none";
+      fxFront.style.display = showFx ? "block" : "none";
+    }
+    resizeFx();
+    if (shape === "rounded") {
+      const px = clamp(parseNum(radiusParam, 24), 0, 4096);
+      stage.style.borderRadius = px + "px";
+    } else if (!shape && radiusParam !== null && radiusParam !== "") {
+      const px = clamp(parseNum(radiusParam, 0), 0, 4096);
+      stage.style.borderRadius = px > 0 ? (px + "px") : "";
+    } else {
+      stage.style.borderRadius = "";
+    }
+    placeWatermark();
+  }
+
+  // --- watermark placement: /watermark.svg is empty without --watermark ---
+  // Bottom right of the visible picture, or bottom center inside a round shape. It is not part of the
+  // video, so that ?mirror=1 does not turn its text around. Keep the size and margin in step with
+  // draw_watermark() in src/overlay/watermark.cpp.
+  function watermarkBox(sw, sh, picture, aspect, look) {
+    const fit = look.contain && picture > 0;
+    const pw = fit ? Math.min(sw, sh * picture) : sw;
+    const ph = fit ? Math.min(sh, sw / picture) : sh;
+    const right = (sw + pw) / 2, bottom = (sh + ph) / 2;
+    const margin = 0.03 * Math.min(pw, ph);
+    let h = Math.min(0.03 * ph, 0.45 * pw / aspect);
+    if (look.round > 0) {
+      const r = look.round * Math.min(sw, sh) - margin / 2;
+      h = Math.min(h, 0.2 * r, 1.1 * r / aspect);
+      const w = h * aspect;
+      const low = sh * look.centerY + Math.sqrt(r * r - w * w / 4);
+      return { x: (sw - w) / 2, y: Math.min(low, bottom - margin) - h, w, h };
+    }
+    const w = h * aspect;
+    // A square corner fits into a rounded one at 0.3 of its radius.
+    const inset = Math.max(margin, 0.3 * Math.min(look.radius, sw / 2, sh / 2) + margin / 2);
+    const x = look.left
+      ? Math.max((sw - pw) / 2 + margin, inset)
+      : Math.min(right - margin, sw - inset) - w;
+    return { x, y: Math.min(bottom - margin, sh - inset) - h, w, h };
+  }
+  // --- end watermark placement ---
+
+  function placeWatermark() {
+    if (!watermark.naturalWidth || !watermark.naturalHeight || !cam.naturalWidth) return;
+    let round = 0;
+    if (shape === "circle") round = 0.5;
+    else if (isDynamicShape(shape)) round = baseRadiusFor(shape) * (shape === "fluid" ? 0.82 : 0.9); // the outline moves in and out
+    const box = watermarkBox(stage.clientWidth, stage.clientHeight, cam.naturalWidth / cam.naturalHeight,
+      watermark.naturalWidth / watermark.naturalHeight, {
+        contain: containMode,
+        round,
+        centerY: shape === "flame" ? 0.54 : 0.5,
+        radius: parseNum(stage.style.borderRadius.replace("px", ""), 0),
+        left: debugMode // the minimap is on the right
+      });
+    watermark.style.display = "block";
+    watermark.style.left = box.x + "px";
+    watermark.style.top = box.y + "px";
+    watermark.style.width = box.w + "px";
+    watermark.style.height = box.h + "px";
+  }
+  watermark.addEventListener("load", placeWatermark);
+  cam.addEventListener("load", placeWatermark);
+
+  applyStaticShapeStyles();
+  window.addEventListener("resize", () => { resizeFx(); placeWatermark(); });
+
+  if (debugMode) {
+    debugHud.classList.add("show");
+    minimap.classList.add("show");
+    debugHud.textContent = "Connecting to /video ...";
+  }
+
+  let cameraEnabled = true;
+  let sawCameraStatus = false;
+  let streamTimer = null;
+  let streamDelayMs = 500;
+  let streamActive = false;
+  let streamGen = 0;
+  let expectedSrc = "";
+
+  function stopStream() {
+    streamGen += 1;
+    expectedSrc = "";
+    if (streamTimer !== null) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+    streamActive = false;
+    cam.onload = null;
+    cam.onerror = null;
+    cam.onabort = null;
+    cam.src = "";
+    cam.removeAttribute("src");
+  }
+
+  function scheduleStreamRetry(myGen) {
+    if (!pageActive() || !cameraEnabled || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
+    streamActive = false;
+    if (streamTimer !== null) return;
+    const delay = streamDelayMs;
+    streamDelayMs = Math.min(3000, streamDelayMs * 2);
+    streamTimer = setTimeout(() => {
+      streamTimer = null;
+      if (myGen !== streamGen || !pageActive() || !cameraEnabled) return;
+      startStream();
+    }, delay);
+  }
+
+  // /all cannot measure the picture itself, as it runs no script.
+  function shareAspectWithAllPage() {
+    if (!cam.naturalWidth || !cam.naturalHeight) return;
+    try {
+      const stage = window.frameElement && window.frameElement.parentElement;
+      if (stage && stage.id === "all-stage") {
+        stage.style.setProperty("--ratio", cam.naturalWidth / cam.naturalHeight);
+      }
+    } catch {
+      // Embedded in a page of another origin.
+    }
+  }
+
+  function startStream(forceRestart = false) {
+    if (!pageActive() || !cameraEnabled) return;
+    if (streamActive && !forceRestart) return;
+    if (forceRestart) {
+      stopStream();
+    } else if (streamTimer !== null) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+    streamGen += 1;
+    const myGen = streamGen;
+    const nextSrc = "/video?t=" + Date.now() + "-" + myGen;
+    expectedSrc = nextSrc;
+    streamActive = true;
+    cam.onload = () => {
+      if (!pageActive() || myGen !== streamGen || cam.getAttribute("src") !== expectedSrc) return;
+      streamDelayMs = 500;
+      shareAspectWithAllPage();
+    };
+    const onStreamFail = () => scheduleStreamRetry(myGen);
+    cam.onerror = onStreamFail;
+    cam.onabort = onStreamFail;
+    cam.src = nextSrc;
+  }
+
+  // Movement-reactive fluid / flame / fireball physics & VFX engine
+  const engine = createMaskEngine({
+    points: 112,
+    maxSurge: 1.4,
+    maxActivity: 1.35,
+    fluid: {
+      squash: 0.22, ripple: 0.032, slosh: 0.12, wobbleGain: 0.85,
+      waves: [[2, 0.42, 0.72, 0.3], [3, 0.30, -1.13, 1.7], [4, 0.16, 1.61, 3.1], [5, 0.08, -2.07, 4.8], [6, 0.04, 2.53, 1.1]]
+    },
+    flame: {
+      body: (t, up, surge) => 1 + 0.015 * Math.sin(t * 2.6) + 0.025 * surge,
+      rise: [0.14, 0.17, 0.10], turbulence: 0.32, flicker: 0.03, flickerGain: 1
+    },
+    fireball: {
+      tail: [0.24, 0.14], tailFlicker: [0.74, 0.42], bow: { max: 0.07, gain: 0.055 }, corona: [0.055, 0.095, 0.08], surge: 0.018
+    },
+    tongues: {
+      length: [0.17, 0.25], base: [0.088, 0.035],
+      stops: [[0, "core", 0.45, 0.25], [0.3, "inner", 0.58, 0.2], [0.7, "mid", 0.34, 0.16]]
+    },
+    particles: {
+      max: 130,
+      rate: { fluid: [5, 24, 0], fire: [24, 68, 85] },
+      out: [0.26, 0.52, 0.72, 0.65], windX: [1.15, 0.85], windY: 1.05, lift: [0.82, 0.68], fall: 0.24,
+      size: { fluid: [2.0, 3.2], fire: [1.8, 4.0] }, sizeScale: [0.8, 0.4], life: { fluid: [0.4, 0.52], fire: [0.4, 0.74] },
+      drag: { fluid: 2.4, fire: 1.3 }, pull: 0.8, rise: 0.55, glowStop: [0.45, 0.68], glowRadius: 2.3
+    }
+  });
+  const motionInput = createMotionInput(engine.phys, motionGain);
+
+  let fxRaf = null;
+  let fxLastTs = performance.now();
+
+  function drawBorder(f) {
+    const { pal, act, cx, cy, r0 } = f;
+    const fluid = shape === "fluid";
+
+    // Behind the picture: a bloom and the flames.
+    backCtx.clearRect(0, 0, cw, ch);
+    backCtx.save();
+    backCtx.globalCompositeOperation = "lighter";
+    const bloomR = r0 * (1.46 + 0.26 * act);
+    const bloom = backCtx.createRadialGradient(cx, cy, r0 * 0.72, cx, cy, bloomR);
+    bloom.addColorStop(0.0, rgba(pal.inner, (fluid ? 0.25 : 0.55) * fxIntensity));
+    bloom.addColorStop(0.45, rgba(pal.mid, (fluid ? 0.18 : 0.42) * fxIntensity));
+    bloom.addColorStop(0.8, rgba(pal.outer, (fluid ? 0.08 : 0.18) * fxIntensity));
+    bloom.addColorStop(1.0, rgba(pal.outer, 0.0));
+    backCtx.fillStyle = bloom;
+    backCtx.beginPath();
+    backCtx.arc(cx, cy, bloomR, 0, Math.PI * 2);
+    backCtx.fill();
+    backCtx.restore();
+    if (!fluid) engine.drawTongues(backCtx, f);
+
+    // In front: a rim that hides the edge of the clipped picture, and the particles.
+    frontCtx.clearRect(0, 0, cw, ch);
+    engine.drawPictureRim(frontCtx, f);
+    engine.spawnParticles(f);
+    engine.drawParticles(frontCtx, f);
+  }
+
+  function drawDynamicMask(now) {
+    fxRaf = null;
+    const dt = Math.min(0.05, Math.max(0.001, (now - fxLastTs) * 0.001));
+    fxLastTs = now;
+
+    motionInput.fadeWhenStale(now, dt);
+
+    const sw = Math.max(1, stage.clientWidth);
+    const sh = Math.max(1, stage.clientHeight);
+    const frame = engine.step(dt, { // in CSS pixels
+      style: shape, palette: paletteKey, intensity: fxIntensity, wobble: fxWobble, tempo: fxSpeed, dpr,
+      cx: sw * 0.5,
+      cy: sh * (shape === "flame" ? 0.54 : 0.5),
+      r0: Math.min(sw, sh) * baseRadiusFor(shape)
+    });
+    const pts = engine.contour(frame);
+    const percent = (v, size) => `${((v / size) * 100.0).toFixed(2)}%`;
+    stage.style.clipPath = `polygon(${pts.map((p) => `${percent(p.x, sw)} ${percent(p.y, sh)}`).join(",")})`;
+
+    if (borderEnabledFor(shape)) {
+      drawBorder({ // in canvas pixels
+        ...frame,
+        cx: frame.cx * dpr,
+        cy: frame.cy * dpr,
+        r0: frame.r0 * dpr,
+        pts: pts.map(({ theta, r, x, y }) => ({ theta, r: r * dpr, x: x * dpr, y: y * dpr }))
+      });
+    }
+
+    if (pageActive() && isDynamicShape(shape)) fxRaf = requestAnimationFrame(drawDynamicMask);
+  }
+
+  function startDynamicMask() {
+    if (!isDynamicShape(shape) || fxRaf !== null || !pageActive()) return;
+    fxLastTs = performance.now();
+    fxRaf = requestAnimationFrame(drawDynamicMask);
+  }
+  function stopDynamicMask() {
+    if (fxRaf !== null) {
+      cancelAnimationFrame(fxRaf);
+      fxRaf = null;
+    }
+  }
+
+  // Framing SSE channel (keeps /video recovery active across server restarts; data gated by needsFramingData)
+  let sseHadError = false;
+
+  function needsFramingData() {
+    return debugMode || (isDynamicShape(shape) && motionEnabled);
+  }
+
+  function renderMinimap(st) {
+    const mw = minimap.width;
+    const mh = minimap.height;
+    miniCtx.clearRect(0, 0, mw, mh);
+
+    miniCtx.strokeStyle = "rgba(255,255,255,0.14)";
+    miniCtx.lineWidth = 1;
+    miniCtx.strokeRect(0.5, 0.5, mw - 1, mh - 1);
+
+    if (
+      st.face &&
+      st.face.valid &&
+      Number.isFinite(st.face.x) &&
+      Number.isFinite(st.face.y) &&
+      Number.isFinite(st.face.w) &&
+      Number.isFinite(st.face.h)
+    ) {
+      const fx = mirrorMode ? (1.0 - st.face.x) : st.face.x;
+      const bx = (fx - st.face.w * 0.5) * mw;
+      const by = (st.face.y - st.face.h * 0.5) * mh;
+      miniCtx.strokeStyle = "#38bdf8";
+      miniCtx.lineWidth = 1.5;
+      miniCtx.strokeRect(bx, by, st.face.w * mw, st.face.h * mh);
+    }
+
+    if (
+      st.crop &&
+      Number.isFinite(st.crop.x) &&
+      Number.isFinite(st.crop.y) &&
+      Number.isFinite(st.crop.w) &&
+      Number.isFinite(st.crop.h)
+    ) {
+      const cx = mirrorMode ? (1.0 - (st.crop.x + st.crop.w)) : st.crop.x;
+      const rx = cx * mw;
+      const ry = st.crop.y * mh;
+      const rw = st.crop.w * mw;
+      const rh = st.crop.h * mh;
+      miniCtx.strokeStyle = st.tracking ? "#4ade80" : (st.holding ? "#facc15" : "#94a3b8");
+      miniCtx.lineWidth = 2;
+      miniCtx.strokeRect(rx + 1, ry + 1, Math.max(2, rw - 2), Math.max(2, rh - 2));
+    }
+  }
+
+  function resetMotion() {
+    motionInput.reset();
+    engine.reset();
+  }
+
+  function syncCameraEnabled(flag) {
+    if (flag === false) {
+      cameraEnabled = false;
+      stopStream();
+      if (debugMode) {
+        debugHud.textContent = "Camera streaming is disabled (--no-camera).";
+        miniCtx.clearRect(0, 0, minimap.width, minimap.height);
+      }
+    } else if (flag === true && !cameraEnabled) {
+      cameraEnabled = true;
+      streamDelayMs = 500;
+      startStream(true);
+    }
+  }
+
+  function applyFraming(st) {
+    if (motionEnabled) motionInput.read(st, mirrorMode);
+
+    if (!debugMode) return;
+    if (st.camera_enabled === false) {
+      debugHud.textContent = "Camera streaming is disabled (--no-camera).";
+      miniCtx.clearRect(0, 0, minimap.width, minimap.height);
+      return;
+    }
+    const modeTxt = !st.auto_frame ? "UNCROPPED" : (st.tracking ? "TRACKING" : (st.holding ? "HOLD" : "WIDE"));
+    const safeZoom = typeof st.zoom === "number" && Number.isFinite(st.zoom) ? st.zoom : 1.0;
+    const zoomTxt = safeZoom.toFixed(2) + "x";
+    const resTxt = (cam.naturalWidth && cam.naturalHeight) ? `${cam.naturalWidth}x${cam.naturalHeight}` : "...";
+    const safeMotionEnergy =
+      st.motion && typeof st.motion.energy === "number" && Number.isFinite(st.motion.energy)
+        ? st.motion.energy
+        : 0;
+    const mTxt = st.motion ? ` | motion=${safeMotionEnergy.toFixed(2)}` : "";
+    debugHud.textContent =
+      `FRAME: ${modeTxt} | zoom=${zoomTxt} | out=${resTxt} | shape=${shape || "rect"}${mTxt}\n` +
+      `keys: r recenter · m mirror · s shape · p palette`;
+    renderMinimap(st);
+  }
+
+  const framingEvents = createEventStream("/api/framing/events", {
+    onOpen() {
+      sawCameraStatus = false;
+      if (sseHadError) {
+        sseHadError = false;
+        watermark.src = "/watermark.svg?t=" + Date.now(); // the server may have been restarted without it
+        if (cameraEnabled) {
+          streamDelayMs = 500;
+          startStream(true);
+        }
+      }
+    },
+    onState(st) {
+      if (!st || typeof st !== "object" || (sawCameraStatus && !needsFramingData())) return;
+      sawCameraStatus = true;
+      syncCameraEnabled(st.camera_enabled);
+      if (needsFramingData()) applyFraming(st);
+    },
+    onError() {
+      sseHadError = true;
+      motionInput.reset();
+    }
+  });
+
+  function clearFxCanvases() {
+    if (cw > 0 && ch > 0) {
+      backCtx.clearRect(0, 0, cw, ch);
+      frontCtx.clearRect(0, 0, cw, ch);
+    }
+  }
+
+  watchPage({
+    start() {
+      streamDelayMs = 500;
+      resizeFx();
+      startStream();
+      startDynamicMask();
+      framingEvents.connect();
+    },
+    stop() {
+      sseHadError = false;
+      stopStream();
+      stopDynamicMask();
+      clearFxCanvases();
+      resetMotion();
+      framingEvents.disconnect();
+    },
+    online() {
+      if (cameraEnabled) {
+        streamDelayMs = 500;
+        startStream(true);
+        sseHadError = false;
+      }
+      framingEvents.retryNow();
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "r" || e.key === "R") {
+      fetch("/api/framing/reset", { method: "POST" }).catch(() => {});
+    } else if (e.key === "m" || e.key === "M") {
+      mirrorMode = !mirrorMode;
+      cam.classList.toggle("mirror", mirrorMode);
+      engine.phys.rawVx = -engine.phys.rawVx;
+    } else if (e.key === "s" || e.key === "S") {
+      shape = SHAPES[(SHAPES.indexOf(shape) + 1) % SHAPES.length];
+      engine.clearParticles();
+      applyStaticShapeStyles();
+      if (isDynamicShape(shape)) {
+        startDynamicMask();
+      } else {
+        stopDynamicMask();
+        resetMotion();
+      }
+    } else if (e.key === "p" || e.key === "P") {
+      paletteKey = PALETTE_KEYS[(PALETTE_KEYS.indexOf(paletteKey) + 1) % PALETTE_KEYS.length];
+    }
+  });
+
+  startStream();
+  startDynamicMask();
+  framingEvents.connect();
+})();
+</script>
+</body>
+</html>

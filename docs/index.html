@@ -46,7 +46,7 @@
     <section class="hero">
       <div class="container">
         <div class="pill-row">
-          <span class="pill"><span class="dot" style="background: var(--cyan)"></span>100% Self-Contained Binary · 8 Embedded AI Models</span>
+          <span class="pill"><span class="dot" style="background: var(--cyan)"></span>100% Self-Contained Binary · Embedded AI Models</span>
           <span class="pill"><span class="dot" style="background: var(--rose)"></span>Linux amd64 &amp; arm64 · Vulkan GPU + CPU</span>
           <span class="pill"><span class="dot" style="background: var(--emerald)"></span>Zero Non-glibc Deps · Works in OBS Flatpak</span>
         </div>
@@ -86,7 +86,7 @@
           <span class="section-eyebrow">Interactive Studio Preview</span>
           <h2 class="section-title">Experience the real OBS overlays right in your browser</h2>
           <p class="section-desc">
-            The gesture reactions and emotion faces are the exact ones shipped inside <code>obs-smartcam</code>. The auto-framing and mask tabs simulate it — no webcam required.
+            The gesture reactions run the same drawing code as <code>obs-smartcam</code>. The emotion faces are its still SVGs; the live overlay also animates them. The auto-framing and mask tabs are simulations — no webcam required.
           </p>
         </div>
 
@@ -163,7 +163,6 @@
           <div id="panel-emotions" class="tab-panel" role="tabpanel" aria-labelledby="tab-emotions" tabindex="0" hidden>
             <div class="emotion-playground">
               <div class="emotion-stage">
-                <div id="emotion-aura" class="emotion-aura"></div>
                 <img id="emotion-hero-img" class="emotion-hero-img" src="./assets/emojis/Happiness.svg" alt="Happiness emoji" />
                 <div id="emotion-pill" class="emotion-pill">
                   <span id="emotion-name">Happiness</span>
@@ -171,7 +170,6 @@
                 </div>
                 <div class="emotion-stage-toggles">
                   <button type="button" id="toggle-label" class="chip-toggle on" aria-pressed="true">Label Pill</button>
-                  <button type="button" id="toggle-aura" class="chip-toggle on" aria-pressed="true">Ambient Aura</button>
                 </div>
               </div>
 
@@ -699,7 +697,18 @@
     </div>
   </footer>
 
-  <script src="./vfx.js"></script>
-  <script src="./app.js"></script>
+  <!-- util.js, flat_reactions.js and mask_engine.js link to the files in src/server/web/ that the app's own pages use. -->
+  <script src="./util.js"></script>
+  <script src="./flat_reactions.js"></script>
+  <script src="./mask_engine.js"></script>
+  <script src="./js/shared.js"></script>
+  <script src="./js/copy.js"></script>
+  <script src="./js/reaction-player.js"></script>
+  <script src="./js/reactions.js"></script>
+  <script src="./js/emotions.js"></script>
+  <script src="./js/gimbal.js"></script>
+  <script src="./js/mask-demo.js"></script>
+  <script src="./js/playground.js"></script>
+  <script src="./js/builder.js"></script>
 </body>
 </html>

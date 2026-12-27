@@ -24,19 +24,9 @@ public:
               const std::string& hand_param, const std::string& hand_bin,
               bool use_vulkan, int cpu_threads, std::string& err);
 
-    // Load palm + hand landmark models from bounded embedded descriptors (no strnlen).
+    // The `bin_data` of both models must stay valid as long as this object: ncnn uses the weights in place.
     bool load_from_memory(const EmbeddedModelData& palm_model,
                           const EmbeddedModelData& hand_model,
-                          bool use_vulkan, int cpu_threads, std::string& err);
-
-    // Load palm + hand landmark models from in-memory buffers (e.g. embedded .rodata models).
-    // Preconditions:
-    // - palm_param_mem and hand_param_mem must be NUL-terminated plain ncnn param text.
-    // - palm_bin_mem and hand_bin_mem must remain valid for the entire lifetime of this
-    //   HandDetector (ncnn references weights zero-copy in place; static storage is recommended)
-    //   and must be at least 4-byte aligned ((reinterpret_cast<uintptr_t>(ptr) % 4) == 0).
-    bool load_from_memory(const char* palm_param_mem, const unsigned char* palm_bin_mem, size_t palm_bin_size,
-                          const char* hand_param_mem, const unsigned char* hand_bin_mem, size_t hand_bin_size,
                           bool use_vulkan, int cpu_threads, std::string& err);
 
     // On the GPU, detect from one thread at a time: if it keeps failing, the models move to the CPU.
@@ -47,10 +37,11 @@ public:
     bool is_loaded() const { return loaded_; }
     std::string backend_label() const { return backend_label_; }
 
-    // For tests: the next `runs` detections on the GPU fail.
+private:
+    // The next `runs` runs on the GPU fail. For tests, see tests/model_faults.hpp.
+    friend struct ModelFaults;
     void fail_next_runs(int runs);
 
-private:
     // `load` is kept to repeat it on the CPU.
     bool load_nets(const std::function<bool(std::string&)>& load, bool use_vulkan, int cpu_threads, std::string& err);
     void unload();

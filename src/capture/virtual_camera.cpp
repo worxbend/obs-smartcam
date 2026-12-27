@@ -1,8 +1,9 @@
 #include "capture/virtual_camera.hpp"
 
 #include "capture/v4l2_util.hpp"
-#include "features/auto_framer.hpp"
+#include "features/image_resize.hpp"
 #include "overlay/overlay_renderer.hpp"
+#include "scoped_fd.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -25,7 +26,6 @@ namespace ofe {
 
 namespace {
 
-constexpr int kMaxOutputDim = 8192;
 constexpr const char* kLoopbackDriver = "v4l2 loopback";
 
 bool looks_like_obs_device(std::string label) {
@@ -56,19 +56,18 @@ constexpr unsigned long kCtlAddLegacy = 0x4C80; // before 0.15
 
 // Create a named loopback device. Returns its path, or empty with `err_no` set.
 std::string create_loopback_device(const std::string& name, int& err_no) {
-    const int fd = ::open(kControlPath, O_RDWR | O_CLOEXEC);
-    if (fd < 0) {
+    const ScopedFd fd(::open(kControlPath, O_RDWR | O_CLOEXEC));
+    if (!fd.valid()) {
         err_no = errno;
         return {};
     }
     LoopbackConfig conf;
     name.copy(conf.card_label, sizeof(conf.card_label) - 1);
-    int nr = xioctl(fd, kCtlAdd, &conf);
+    int nr = xioctl(fd.get(), kCtlAdd, &conf);
     if (nr < 0 && (errno == ENOSYS || errno == ENOTTY)) {
-        nr = xioctl(fd, kCtlAddLegacy, &conf);
+        nr = xioctl(fd.get(), kCtlAddLegacy, &conf);
     }
     err_no = nr < 0 ? errno : 0;
-    ::close(fd);
     return nr < 0 ? std::string{} : "/dev/video" + std::to_string(nr);
 }
 
@@ -143,6 +142,14 @@ public:
         return false;
     }
 
+    void set_fps(int fps) override {
+        v4l2_streamparm parm{};
+        parm.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+        parm.parm.output.timeperframe.numerator = 1;
+        parm.parm.output.timeperframe.denominator = static_cast<uint32_t>(std::max(1, fps));
+        (void)xioctl(fd_, VIDIOC_S_PARM, &parm);
+    }
+
     VideoWriteStatus write(const uint8_t* data, size_t len, std::string& err) override {
         ssize_t n = 0;
         do {
@@ -174,23 +181,13 @@ public:
 
 private:
     struct Probe {
-        int fd = -1;
+        ScopedFd fd;
         int open_errno = 0;
         bool loopback = false;
         std::string card;
         std::string reason;
 
-        Probe() = default;
-        Probe(Probe&& o) noexcept
-            : fd(std::exchange(o.fd, -1)), open_errno(o.open_errno), loopback(o.loopback),
-              card(std::move(o.card)), reason(std::move(o.reason)) {}
-        Probe& operator=(Probe&&) = delete;
-        ~Probe() {
-            if (fd >= 0) {
-                ::close(fd);
-            }
-        }
-        bool usable() const { return fd >= 0 && reason.empty(); }
+        bool usable() const { return fd.valid() && reason.empty(); }
     };
 
     bool open_path(const std::string& path, int width, int height, int fps,
@@ -224,15 +221,15 @@ private:
 
     Probe probe_device(const std::string& path) const {
         Probe p;
-        p.fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
-        if (p.fd < 0) {
+        p.fd.reset(::open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+        if (!p.fd.valid()) {
             p.open_errno = errno;
             p.reason = "cannot open " + path + ": " + errno_message(p.open_errno);
             return p;
         }
         struct stat st{};
         v4l2_capability cap{};
-        if (::fstat(p.fd, &st) != 0 || !S_ISCHR(st.st_mode) || xioctl(p.fd, VIDIOC_QUERYCAP, &cap) != 0) {
+        if (::fstat(p.fd.get(), &st) != 0 || !S_ISCHR(st.st_mode) || xioctl(p.fd.get(), VIDIOC_QUERYCAP, &cap) != 0) {
             p.reason = path + " is not a V4L2 device";
             return p;
         }
@@ -265,13 +262,13 @@ private:
         fmt.fmt.pix.bytesperline = static_cast<uint32_t>(width) * 2;
         fmt.fmt.pix.sizeimage = static_cast<uint32_t>(width) * 2 * static_cast<uint32_t>(height);
         fmt.fmt.pix.colorspace = V4L2_COLORSPACE_SRGB;
-        if (xioctl(probe.fd, VIDIOC_S_FMT, &fmt) != 0) {
+        if (xioctl(probe.fd.get(), VIDIOC_S_FMT, &fmt) != 0) {
             const int err_no = errno;
             // A viewer that is still connected pins the current format: adopt it and letterbox.
             v4l2_format current{};
             current.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-            if (err_no != EBUSY || xioctl(probe.fd, VIDIOC_G_FMT, &current) != 0 ||
-                xioctl(probe.fd, VIDIOC_S_FMT, &current) != 0) {
+            if (err_no != EBUSY || xioctl(probe.fd.get(), VIDIOC_G_FMT, &current) != 0 ||
+                xioctl(probe.fd.get(), VIDIOC_S_FMT, &current) != 0) {
                 err = "cannot set format on " + path + " (" + probe.card + "): " + errno_message(err_no);
                 return false;
             }
@@ -281,21 +278,16 @@ private:
         const v4l2_pix_format& pix = fmt.fmt.pix;
         const size_t stride = std::max<size_t>(pix.bytesperline, static_cast<size_t>(pix.width) * 2);
         if (pix.pixelformat != V4L2_PIX_FMT_YUYV || pix.width < 2 || pix.height < 2 ||
-            pix.width % 2 != 0 || pix.width > kMaxOutputDim || pix.height > kMaxOutputDim ||
-            stride > static_cast<size_t>(kMaxOutputDim) * 4 || pix.sizeimage < stride * pix.height) {
+            pix.width % 2 != 0 || pix.width > kMaxFrameDim || pix.height > kMaxFrameDim ||
+            stride > static_cast<size_t>(kMaxFrameDim) * 4 || pix.sizeimage < stride * pix.height) {
             err = path + " (" + probe.card + ") is locked to an unsupported format";
             return false;
         }
 
-        v4l2_streamparm parm{};
-        parm.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-        parm.parm.output.timeperframe.numerator = 1;
-        parm.parm.output.timeperframe.denominator = static_cast<uint32_t>(std::max(1, fps));
-        (void)xioctl(probe.fd, VIDIOC_S_PARM, &parm); // advisory only
-
         granted = {static_cast<int>(pix.width), static_cast<int>(pix.height), stride};
         label_ = path + " (" + probe.card + ")";
-        fd_ = std::exchange(probe.fd, -1);
+        fd_ = probe.fd.release();
+        set_fps(fps);
         return true;
     }
 
@@ -433,7 +425,7 @@ bool VirtualCamera::wants_frame(int64_t now_ms) const {
 }
 
 bool VirtualCamera::animating(int64_t now_ms) const {
-    return active() && overlay_ && overlay_->visible(now_ms);
+    return active() && overlay_ && overlay_->animating(now_ms);
 }
 
 void VirtualCamera::write_rgb(const uint8_t* rgb, int width, int height, int64_t now_ms) {
@@ -443,6 +435,10 @@ void VirtualCamera::write_rgb(const uint8_t* rgb, int width, int height, int64_t
     try {
         if (!active() && !try_open(width, height, now_ms)) {
             return;
+        }
+        if (const int fps = fps_.load(std::memory_order_relaxed); fps != device_fps_) {
+            device_->set_fps(fps);
+            device_fps_ = fps;
         }
         if (overlay_ && overlay_->visible(now_ms)) {
             // Draw on a copy: the web feed shares this frame and layers its own browser overlays.
@@ -474,10 +470,12 @@ void VirtualCamera::write_rgb(const uint8_t* rgb, int width, int height, int64_t
 
 bool VirtualCamera::try_open(int width, int height, int64_t now_ms) {
     std::string err;
-    if (!device_->open(width, height, fps_, format_, err)) {
+    const int fps = fps_.load(std::memory_order_relaxed);
+    if (!device_->open(width, height, fps, format_, err)) {
         fail(err, now_ms);
         return false;
     }
+    device_fps_ = fps;
     active_.store(true, std::memory_order_release);
     return true;
 }

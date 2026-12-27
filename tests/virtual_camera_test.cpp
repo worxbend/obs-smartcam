@@ -1,7 +1,10 @@
+#include "capture/frame_decode.hpp"
 #include "capture/video_worker.hpp"
 #include "capture/virtual_camera.hpp"
 #include "overlay/overlay_renderer.hpp"
+#include "server/obs_server.hpp"
 #include "test_http_helpers.hpp"
+#include "wait_for.hpp"
 #include "shared_frame.hpp"
 #include "test_macros.hpp"
 
@@ -11,6 +14,7 @@
 #include <mutex>
 #include <new>
 #include <random>
+#include <stdexcept>
 #include <thread>
 
 using namespace ofe;
@@ -27,6 +31,8 @@ struct FakeState {
     int force_w = 0;
     int force_h = 0;
     int opens = 0;
+    int open_fps = 0;
+    std::vector<int> fps_changes;
     int writes = 0;
     bool is_open = false;
     std::vector<uint8_t> last;
@@ -35,9 +41,10 @@ struct FakeState {
 class FakeDevice : public VideoOutputDevice {
 public:
     explicit FakeDevice(FakeState& s) : s_(s) {}
-    bool open(int w, int h, int, VideoOutputFormat& granted, std::string& err) override {
+    bool open(int w, int h, int fps, VideoOutputFormat& granted, std::string& err) override {
         std::lock_guard<std::mutex> lk(s_.mu);
         ++s_.opens;
+        s_.open_fps = fps;
         if (s_.throw_on_open) throw std::bad_alloc();
         if (!s_.open_ok) {
             err = "fake open failure";
@@ -48,6 +55,11 @@ public:
         granted.stride = static_cast<size_t>(granted.width) * 2;
         s_.is_open = true;
         return true;
+    }
+    void set_fps(int fps) override {
+        std::lock_guard<std::mutex> lk(s_.mu);
+        CHECK(s_.is_open);
+        s_.fps_changes.push_back(fps);
     }
     VideoWriteStatus write(const uint8_t* data, size_t len, std::string& err) override {
         std::lock_guard<std::mutex> lk(s_.mu);
@@ -181,6 +193,32 @@ void test_recovery() {
     CHECK(cam.active());
 }
 
+// A camera may come back from a reconnect with another frame rate.
+void test_frame_rate_follows_the_camera() {
+    const std::vector<uint8_t> rgb(16 * 8 * 3, 255);
+    FakeState st;
+    VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
+    CHECK(cam.start(16, 8, 0) && st.open_fps == 30);
+    cam.set_fps(30);
+    cam.write_rgb(rgb.data(), 16, 8, 33);
+    CHECK(st.fps_changes.empty());
+
+    // Told once, without reopening the device under its viewers.
+    cam.set_fps(15);
+    CHECK(st.fps_changes.empty());
+    cam.write_rgb(rgb.data(), 16, 8, 66);
+    cam.write_rgb(rgb.data(), 16, 8, 99);
+    CHECK(st.fps_changes == std::vector<int>{15} && st.opens == 1 && st.writes == 3);
+
+    // A device that is reopened after a failure gets the current rate from the start.
+    st.write_status = VideoWriteStatus::Failed;
+    cam.write_rgb(rgb.data(), 16, 8, 132);
+    st.write_status = VideoWriteStatus::Ok;
+    cam.set_fps(25);
+    cam.write_rgb(rgb.data(), 16, 8, 1132);
+    CHECK(cam.active() && st.opens == 2 && st.open_fps == 25 && st.fps_changes.size() == 1);
+}
+
 void test_letterbox_when_format_is_pinned() {
     const std::vector<uint8_t> rgb(8 * 8 * 3, 255);
     FakeState st;
@@ -240,19 +278,13 @@ void test_overlay_is_drawn_on_a_copy() {
 void test_worker_feeds_virtual_camera_and_web() {
     const std::vector<uint8_t> rgb(64 * 48 * 3, 180);
     const CropRect crop{0, 0, 64, 48};
-    const auto wait_for = [](auto&& pred) {
-        for (int i = 0; i < 300 && !pred(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return pred();
-    };
 
     for (const bool web : {true, false}) {
         ObsServer server;
         ServerConfig scfg;
         scfg.camera_enabled = web;
         scfg.virtual_camera_enabled = true;
-        const int port = start_test_server(server, scfg, 18960);
+        const int port = start_test_server(server, scfg);
 
         FakeState st;
         VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
@@ -306,7 +338,7 @@ void test_worker_animates_between_camera_frames() {
     };
     ObsServer server;
     ServerConfig scfg;
-    start_test_server(server, scfg, 18970);
+    start_test_server(server, scfg);
     OverlayRenderer overlay({true, false});
     FakeState st;
     VirtualCamera cam(std::make_unique<FakeDevice>(st), 30, &overlay);
@@ -322,6 +354,17 @@ void test_worker_animates_between_camera_frames() {
     // No overlay: exactly one write per camera frame.
     worker.submit(shared_frame(rgb, 64, 48), CropRect{0, 0, 64, 48});
     CHECK(writes_after(250) == 1);
+
+    // Only a watermark: drawn, but not again and again, as it does not move.
+    {
+        OverlayRenderer still({.watermark = make_watermark("x")});
+        FakeState marked;
+        VirtualCamera marked_cam(std::make_unique<FakeDevice>(marked), 30, &still);
+        CHECK(marked_cam.start(64, 48, 0));
+        CHECK(!marked_cam.animating(0));
+        marked_cam.write_rgb(rgb.data(), 64, 48, 0);
+        CHECK(marked.last != st.last);
+    }
 
     // Overlay on screen: the same frame is redrawn, then repeats stop once the camera has stalled.
     ReactionState react;
@@ -340,7 +383,7 @@ void test_worker_animates_between_camera_frames() {
 void test_worker_filter_reaches_the_output() {
     ObsServer server;
     ServerConfig scfg;
-    start_test_server(server, scfg, 18980);
+    start_test_server(server, scfg);
     FakeState st;
     VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
     CHECK(cam.start(64, 48, 0));
@@ -371,12 +414,70 @@ void test_worker_filter_reaches_the_output() {
     server.stop();
 }
 
+// A filter that fails (say, the background remover) must not end the worker, and the unfiltered picture
+// must reach neither the virtual camera nor the web.
+void test_worker_drops_the_frame_when_the_filter_throws() {
+    const auto wait_for = [](auto&& pred) {
+        for (int i = 0; i < 300 && !pred(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return pred();
+    };
+    const auto raw = shared_frame(std::vector<uint8_t>(64 * 48 * 3, 0), 64, 48); // black; filtered is white
+    const CropRect crop{0, 0, 64, 48};
+    // Without a virtual camera every frame is encoded for the web, watched or not.
+    for (const bool with_cam : {true, false}) {
+        ObsServer server;
+        const int port = start_test_server(server, ServerConfig{});
+        FakeState st;
+        VirtualCamera cam(std::make_unique<FakeDevice>(st), 30);
+        CHECK(cam.start(64, 48, 0));
+        std::atomic<bool> fail{true};
+        AsyncVideoWorker worker;
+        worker.set_filter([&](const uint8_t*, int w, int h, uint8_t* dst) {
+            if (fail) throw std::runtime_error("test filter failure");
+            std::fill_n(dst, w * h * 3, uint8_t{255});
+        });
+        CHECK(worker.start(&server, 64, 48, 85, with_cam ? &cam : nullptr));
+        const auto writes = [&] {
+            std::lock_guard<std::mutex> lk(st.mu);
+            return st.writes;
+        };
+
+        worker.submit(raw, crop);
+        CHECK(wait_for([&] { return worker.encode_error_count() == 1; }));
+        CHECK(http_request(port, "GET", "/snapshot.jpg").find("200 OK") == std::string::npos);
+        CHECK(writes() == 0);
+
+        fail = false;
+        worker.submit(raw, crop);
+        if (with_cam) {
+            CHECK(wait_for([&] { return writes() == 1; }));
+            std::lock_guard<std::mutex> lk(st.mu);
+            CHECK(near(st.last[0], 235));
+        } else {
+            const std::string resp = http_request(port, "GET", "/snapshot.jpg");
+            const size_t body = resp.find("\r\n\r\n");
+            CHECK(resp.find("200 OK") != std::string::npos && body != std::string::npos);
+            FrameRGB shown;
+            std::string err;
+            CHECK(decode_mjpeg_frame(nullptr, reinterpret_cast<const uint8_t*>(resp.data()) + body + 4,
+                                     resp.size() - body - 4, 64, 48, shown, err));
+            CHECK(shown.data[0] > 250);
+        }
+        CHECK(worker.encode_error_count() == 1);
+        worker.stop();
+        server.stop();
+    }
+}
+
 } // namespace
 
 int main() {
     test_color_conversion();
     test_fast_color_paths_are_exact();
     test_recovery();
+    test_frame_rate_follows_the_camera();
     test_letterbox_when_format_is_pinned();
     test_real_device_errors();
     test_names();
@@ -384,6 +485,7 @@ int main() {
     test_worker_feeds_virtual_camera_and_web();
     test_worker_animates_between_camera_frames();
     test_worker_filter_reaches_the_output();
+    test_worker_drops_the_frame_when_the_filter_throws();
     std::cout << "All virtual camera tests passed!\n";
     return 0;
 }

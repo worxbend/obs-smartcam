@@ -1,0 +1,22 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,html,css,js,mjs}]
+indent_size = 2
+
+[docs/install.sh]
+indent_size = 2
+
+[{.clang-format,.clang-tidy}]
+indent_size = 2
+
+# Requests as they arrive, with CRLF
+[tests/fuzz/corpus/**]
+end_of_line = unset
+insert_final_newline = unset

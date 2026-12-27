@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OBS Gesture Reactions</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    font-family: system-ui, sans-serif;
+    user-select: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #debug-hud {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(10, 12, 18, 0.78);
+    color: #dbeafe;
+    font-size: 12px;
+    font-family: monospace;
+    line-height: 1.5;
+    white-space: pre-line;
+    display: none;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    min-width: 300px;
+  }
+  #debug-hud.show { display: block; }
+  #hold-bar-wrap {
+    margin-top: 6px;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  #hold-bar {
+    width: 0%;
+    height: 100%;
+    background: linear-gradient(90deg, #38bdf8, #4ade80);
+    transition: width 60ms linear;
+  }
+</style>
+</head>
+<body>
+<canvas id="fx"></canvas>
+<div id="debug-hud">
+  <div id="debug-txt">Connecting to /api/reactions/events ...</div>
+  <div id="hold-bar-wrap"><div id="hold-bar"></div></div>
+</div>
+<script>
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const debugMode = params.get("debug") === "1";
+  const mirrorMode = params.get("mirror") === "1";
+  const framedMode = params.get("framed") === "1"; // the hand's place in the auto-framed picture
+
+  const canvas = document.getElementById("fx");
+  const ctx = canvas.getContext("2d", { alpha: true });
+  const debugHud = document.getElementById("debug-hud");
+  const debugTxt = document.getElementById("debug-txt");
+  const holdBar = document.getElementById("hold-bar");
+
+  if (debugMode) debugHud.classList.add("show");
+
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.round(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.round(window.innerHeight * dpr));
+  }
+  resize();
+  window.addEventListener("resize", resize);
+
+  // @include util.js
+  // @include live_events.js
+  // @include flat_reactions.js
+  let art = null;
+  const { EFFECTS, reactionShapes, fillShapes } = createFlatReactions(() => art.outlines);
+
+  const MAX_ACTIVE_EFFECTS = 3;
+  const effects = [];
+  let artLoading = false;
+  let rafId = null;
+
+  function loadArt() {
+    if (art || artLoading || pageClosed) return;
+    artLoading = true;
+    fetch("/emoji/art.json", { cache: "no-cache" })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => {
+        if (!data || !data.outlines) return;
+        art = data;
+        startLoop();
+      })
+      .catch(() => {}) // tried again on the next connection or reaction
+      .finally(() => { artLoading = false; });
+  }
+
+  function triggerEffect(kind, anchor) {
+    if (!Object.hasOwn(EFFECTS, kind)) return;
+    const ok = anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y);
+    const ax = ok ? clamp(anchor.x, 0, 1) : 0.5;
+    if (effects.length >= MAX_ACTIVE_EFFECTS) effects.shift();
+    effects.push({
+      kind,
+      start: performance.now(),
+      seed: Math.floor(Math.random() * 0x7fffffff),
+      ax: mirrorMode ? 1 - ax : ax,
+      ay: ok ? clamp(anchor.y, 0, 1) : 0.5
+    });
+    loadArt();
+    startLoop();
+  }
+
+  function clearCanvas() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function draw(now) {
+    rafId = null;
+    for (let i = effects.length - 1; i >= 0; i--) {
+      if ((now - effects[i].start) * 0.001 >= EFFECTS[effects[i].kind][0]) effects.splice(i, 1);
+    }
+    clearCanvas();
+    const scale = canvas.height / 100;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    for (const fx of effects) {
+      const t = Math.max(0, now - fx.start) * 0.001;
+      fillShapes(ctx, reactionShapes(fx.kind, t, fx.seed, canvas.width / scale, fx.ax, fx.ay), scale);
+    }
+    startLoop();
+  }
+
+  function startLoop() {
+    if (rafId !== null || !pageActive() || effects.length === 0 || !art) return;
+    rafId = requestAnimationFrame(draw);
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function clearEffects() {
+    effects.length = 0;
+    clearCanvas();
+  }
+
+  loadArt();
+
+  let lastTriggerId = -1;
+
+  function applyState(st) {
+    if (!st || typeof st !== "object") return;
+    if (debugMode) {
+      if (st.enabled === false) {
+        debugTxt.textContent = "Reactions module disabled (--no-reactions).";
+        holdBar.style.width = "0%";
+      } else {
+        const posesTxt = Array.isArray(st.poses) && st.poses.length ? ` [${st.poses.join(", ")}]` : "";
+        debugTxt.textContent =
+          `REACTIONS | hands=${st.hands ?? 0}${posesTxt} | candidate=${st.candidate || "none"} | last=${st.reaction || "none"}\n` +
+          `keys 1-8 preview: 1👍 2👎 3🎈 4🎉 5🎆 6🌧️ 7❤️ 8🤘`;
+        const progress = Number.isFinite(st.progress) ? clamp(st.progress, 0, 1) : 0;
+        holdBar.style.width = `${Math.round(progress * 100)}%`;
+      }
+    }
+    if (st.enabled === false) return;
+    if (typeof st.trigger_id !== "number" || !Number.isFinite(st.trigger_id)) return;
+    const tid = st.trigger_id;
+    const anchor = framedMode && st.framed_anchor ? st.framed_anchor : st.anchor;
+    if (lastTriggerId === -1 || tid < lastTriggerId) {
+      lastTriggerId = tid;
+      if (st.active && st.reaction && st.reaction !== "none") {
+        triggerEffect(st.reaction, anchor);
+      }
+      return;
+    }
+    if (tid > lastTriggerId) {
+      lastTriggerId = tid;
+      if (st.active && st.reaction && st.reaction !== "none") {
+        triggerEffect(st.reaction, anchor);
+      }
+    }
+  }
+
+  const events = createEventStream("/api/reactions/events", { onOpen: loadArt, onState: applyState });
+
+  watchPage({
+    start() {
+      resize();
+      events.connect();
+      startLoop();
+    },
+    stop() {
+      stopLoop();
+      if (!pageClosed) clearEffects();
+      events.disconnect();
+    },
+    online: events.retryNow
+  });
+
+  if (debugMode) {
+    const PREVIEW = ["thumbs_up", "thumbs_down", "balloons", "confetti", "fireworks", "rain", "hearts", "lasers"];
+    window.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key >= "1" && e.key <= "8") {
+        triggerEffect(PREVIEW[Number(e.key) - 1], { x: 0.5, y: 0.5 });
+      }
+    });
+  }
+
+  events.connect();
+})();
+</script>
+</body>
+</html>

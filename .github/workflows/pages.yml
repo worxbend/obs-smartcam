@@ -1,44 +1,78 @@
 name: Deploy GitHub Pages Microsite
 
+# The site describes the latest stable release, so pushes to main are only validated. It is published
+# after the release workflow succeeds for a stable tag, or by hand. A "release: published" trigger
+# would never fire, because GITHUB_TOKEN creates the release.
 on:
   push:
     branches: [main]
     paths:
       - "docs/**"
+      - "src/server/web/**"
+      - "cmake/embed_web.cmake"
+      - "tests/web/**"
+      - "scripts/check_web_js.sh"
       - ".github/workflows/pages.yml"
   pull_request:
     branches: [main]
     paths:
       - "docs/**"
+      - "src/server/web/**"
+      - "cmake/embed_web.cmake"
+      - "tests/web/**"
+      - "scripts/check_web_js.sh"
       - ".github/workflows/pages.yml"
+  workflow_run:
+    workflows: ["Build & Release (Self-Contained Linux)"]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or commit whose docs/ to publish (main may describe unreleased options)"
+        required: true
 
 permissions: {}
 
 jobs:
   validate:
     name: Validate docs/ microsite
+    # Of the finished release runs, continue only for a stable tag pushed to this repository.
+    # The deploy job is skipped whenever this one is.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'v') &&
+      !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
+      # Without a ref (push, pull request) this is the commit that started the run.
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
           persist-credentials: false
+
+      - name: Record the validated commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
       - name: Validate microsite scripts
         run: |
           sh -n docs/install.sh
           shellcheck docs/install.sh
-          node --check docs/app.js
-          node --check docs/vfx.js
+          ./scripts/check_web_js.sh
 
   deploy:
     name: Deploy docs/ to GitHub Pages
     needs: validate
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -52,14 +86,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout repository
+      - name: Checkout the validated commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
+      # Follows the links from docs/ to the scripts in src/server/web/.
       - name: Upload static site artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:

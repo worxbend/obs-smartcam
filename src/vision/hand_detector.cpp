@@ -1,4 +1,6 @@
 #include "vision/hand_detector.hpp"
+#include "features/limits.hpp"
+#include "vision/detect_util.hpp"
 #include "vision/gpu_failover.hpp"
 #include "vision/ncnn_loader.hpp"
 
@@ -79,28 +81,6 @@ bool is_flat_fp32_finite(const ncnn::Mat& m, size_t min_elems) {
     return true;
 }
 
-float region_iou(const PalmRegion& a, const PalmRegion& b) {
-    const double xx1 = std::max(static_cast<double>(a.x1), static_cast<double>(b.x1));
-    const double yy1 = std::max(static_cast<double>(a.y1), static_cast<double>(b.y1));
-    const double xx2 = std::min(static_cast<double>(a.x2), static_cast<double>(b.x2));
-    const double yy2 = std::min(static_cast<double>(a.y2), static_cast<double>(b.y2));
-    const double w = xx2 - xx1;
-    const double h = yy2 - yy1;
-    if (!(w > 0.0) || !(h > 0.0)) {
-        return 0.0f;
-    }
-    const double inter = w * h;
-    const double area_a = std::max(0.0, static_cast<double>(a.x2) - static_cast<double>(a.x1)) *
-                          std::max(0.0, static_cast<double>(a.y2) - static_cast<double>(a.y1));
-    const double area_b = std::max(0.0, static_cast<double>(b.x2) - static_cast<double>(b.x1)) *
-                          std::max(0.0, static_cast<double>(b.y2) - static_cast<double>(b.y1));
-    const double denom = area_a + area_b - inter;
-    if (!std::isfinite(inter) || !std::isfinite(denom) || !(denom > 0.0)) {
-        return 0.0f;
-    }
-    return static_cast<float>(inter / denom);
-}
-
 float normalize_radians(float angle) {
     return angle - kTwoPi * std::floor((angle + kPi) / kTwoPi);
 }
@@ -162,7 +142,7 @@ bool is_valid_warp_inputs(const RgbImageView& src, const OrientedQuad& quad,
            is_valid_rgb24_dims(src.width, src.height) &&
            src.width >= 2 && src.height >= 2 &&
            dst_w > 0 && dst_h > 0 &&
-           dst_w <= 8192 && dst_h <= 8192 &&
+           dst_w <= kMaxFrameDim && dst_h <= kMaxFrameDim &&
            std::isfinite(quad.p0x) && std::isfinite(quad.p0y) &&
            std::isfinite(quad.ux) && std::isfinite(quad.uy) &&
            std::isfinite(quad.vx) && std::isfinite(quad.vy);
@@ -189,6 +169,57 @@ inline BilerpRgb sample_bilinear_rgb(const RgbImageView& src, size_t src_stride,
     };
 }
 
+// kInterior: every sample and its three neighbours lie inside the picture, so nothing needs checking.
+template <bool kInterior>
+void warp_rows(const RgbImageView& src, const OrientedQuad& quad, ncnn::Mat& dst) {
+    const size_t src_stride = static_cast<size_t>(src.width) * 3;
+    const float max_sx = static_cast<float>(src.width - 1);
+    const float max_sy = static_cast<float>(src.height - 1);
+    const int dst_w = dst.w;
+    const int dst_h = dst.h;
+    float* ch_r = dst.channel(0);
+    float* ch_g = dst.channel(1);
+    float* ch_b = dst.channel(2);
+
+    for (int dy = 0; dy < dst_h; ++dy) {
+        const float row_x = quad.p0x + static_cast<float>(dy) * quad.vx;
+        const float row_y = quad.p0y + static_cast<float>(dy) * quad.vy;
+        float* row_r = ch_r + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
+        float* row_g = ch_g + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
+        float* row_b = ch_b + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
+
+        for (int dx = 0; dx < dst_w; ++dx) {
+            const float sx = row_x + static_cast<float>(dx) * quad.ux;
+            const float sy = row_y + static_cast<float>(dx) * quad.uy;
+            if constexpr (!kInterior) {
+                // NaN-safe inverted bounds check: NaN fails >= / <= so !(...) is true and zeros the pixel.
+                if (!(sx >= 0.0f && sy >= 0.0f && sx <= max_sx && sy <= max_sy)) {
+                    row_r[dx] = 0.0f;
+                    row_g[dx] = 0.0f;
+                    row_b[dx] = 0.0f;
+                    continue;
+                }
+            }
+            int x0 = static_cast<int>(sx);
+            int y0 = static_cast<int>(sy);
+            if constexpr (!kInterior) {
+                x0 = std::clamp(x0, 0, src.width - 2);
+                y0 = std::clamp(y0, 0, src.height - 2);
+            }
+            float fx = sx - static_cast<float>(x0);
+            float fy = sy - static_cast<float>(y0);
+            if constexpr (!kInterior) {
+                fx = std::clamp(fx, 0.0f, 1.0f);
+                fy = std::clamp(fy, 0.0f, 1.0f);
+            }
+            const BilerpRgb px = sample_bilinear_rgb(src, src_stride, {x0, y0, fx, fy});
+            row_r[dx] = px.r;
+            row_g[dx] = px.g;
+            row_b[dx] = px.b;
+        }
+    }
+}
+
 // Pure C++ bilinear affine warp from oriented quad directly into a normalized planar
 // float32 ncnn::Mat(dst_w, dst_h, 3) with pixel values in [0, 1].
 ncnn::Mat warp_quad_rgb_to_planar_f32(const RgbImageView& src,
@@ -199,10 +230,6 @@ ncnn::Mat warp_quad_rgb_to_planar_f32(const RgbImageView& src,
     }
     ncnn::Mat dst(dst_w, dst_h, 3);
     if (dst.empty()) return {};
-
-    const size_t src_stride = static_cast<size_t>(src.width) * 3;
-    const float max_sx = static_cast<float>(src.width - 1);
-    const float max_sy = static_cast<float>(src.height - 1);
 
     const float max_dx = static_cast<float>(dst_w - 1);
     const float max_dy = static_cast<float>(dst_h - 1);
@@ -233,62 +260,46 @@ ncnn::Mat warp_quad_rgb_to_planar_f32(const RgbImageView& src,
         min_x >= 1.0f && max_x < static_cast<float>(src.width - 2) &&
         min_y >= 1.0f && max_y < static_cast<float>(src.height - 2);
 
-    float* ch_r = dst.channel(0);
-    float* ch_g = dst.channel(1);
-    float* ch_b = dst.channel(2);
-
     if (all_interior) {
-        for (int dy = 0; dy < dst_h; ++dy) {
-            const float row_x = quad.p0x + static_cast<float>(dy) * quad.vx;
-            const float row_y = quad.p0y + static_cast<float>(dy) * quad.vy;
-            float* row_r = ch_r + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
-            float* row_g = ch_g + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
-            float* row_b = ch_b + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
-
-            for (int dx = 0; dx < dst_w; ++dx) {
-                const float sx = row_x + static_cast<float>(dx) * quad.ux;
-                const float sy = row_y + static_cast<float>(dx) * quad.uy;
-                const int x0 = static_cast<int>(sx);
-                const int y0 = static_cast<int>(sy);
-                const BilerpRgb px = sample_bilinear_rgb(
-                    src, src_stride,
-                    {x0, y0, sx - static_cast<float>(x0), sy - static_cast<float>(y0)});
-                row_r[dx] = px.r;
-                row_g[dx] = px.g;
-                row_b[dx] = px.b;
-            }
-        }
-        return dst;
-    }
-
-    for (int dy = 0; dy < dst_h; ++dy) {
-        const float row_x = quad.p0x + static_cast<float>(dy) * quad.vx;
-        const float row_y = quad.p0y + static_cast<float>(dy) * quad.vy;
-        float* row_r = ch_r + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
-        float* row_g = ch_g + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
-        float* row_b = ch_b + static_cast<size_t>(dy) * static_cast<size_t>(dst_w);
-
-        for (int dx = 0; dx < dst_w; ++dx) {
-            const float sx = row_x + static_cast<float>(dx) * quad.ux;
-            const float sy = row_y + static_cast<float>(dx) * quad.uy;
-            // NaN-safe inverted bounds check: NaN fails >= / <= so !(...) is true and zeros the pixel.
-            if (!(sx >= 0.0f && sy >= 0.0f && sx <= max_sx && sy <= max_sy)) {
-                row_r[dx] = 0.0f;
-                row_g[dx] = 0.0f;
-                row_b[dx] = 0.0f;
-            } else {
-                const int x0 = std::clamp(static_cast<int>(sx), 0, src.width - 2);
-                const int y0 = std::clamp(static_cast<int>(sy), 0, src.height - 2);
-                const float fx = std::clamp(sx - static_cast<float>(x0), 0.0f, 1.0f);
-                const float fy = std::clamp(sy - static_cast<float>(y0), 0.0f, 1.0f);
-                const BilerpRgb px = sample_bilinear_rgb(src, src_stride, {x0, y0, fx, fy});
-                row_r[dx] = px.r;
-                row_g[dx] = px.g;
-                row_b[dx] = px.b;
-            }
-        }
+        warp_rows<true>(src, quad, dst);
+    } else {
+        warp_rows<false>(src, quad, dst);
     }
     return dst;
+}
+
+// `p` holds the 18 values of one anchor: the box and 7 points. Nothing if they are unusable.
+std::optional<PalmRegion> decode_palm(const Anchor& anc, const float* p, float score) {
+    for (int k = 0; k < 18; ++k) {
+        if (!std::isfinite(p[k])) return std::nullopt;
+    }
+    const float cx = p[0] / kPalmSize + anc.cx;
+    const float cy = p[1] / kPalmSize + anc.cy;
+    const float bw = p[2] / kPalmSize;
+    const float bh = p[3] / kPalmSize;
+    if (!std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(bw) || !std::isfinite(bh) ||
+        bw <= 0.0f || bh <= 0.0f) {
+        return std::nullopt;
+    }
+
+    PalmRegion r{};
+    r.score = score;
+    r.x1 = cx - bw * 0.5f;
+    r.y1 = cy - bh * 0.5f;
+    r.x2 = cx + bw * 0.5f;
+    r.y2 = cy + bh * 0.5f;
+    if (!std::isfinite(r.x1) || !std::isfinite(r.y1) ||
+        !std::isfinite(r.x2) || !std::isfinite(r.y2)) {
+        return std::nullopt;
+    }
+    for (int j = 0; j < 7; ++j) {
+        const float lx = (p[4 + 2 * j] + anc.cx * kPalmSize) / kPalmSize;
+        const float ly = (p[4 + 2 * j + 1] + anc.cy * kPalmSize) / kPalmSize;
+        if (!std::isfinite(lx) || !std::isfinite(ly)) return std::nullopt;
+        r.kps[j] = {lx, ly};
+    }
+    return r;
 }
 
 std::vector<PalmRegion> decode_palm_regions(const std::vector<Anchor>& anchors,
@@ -316,46 +327,8 @@ std::vector<PalmRegion> decode_palm_regions(const std::vector<Anchor>& anchors,
         const float score = sigmoid(raw_score);
         if (!std::isfinite(score) || !(score >= palm_thres)) continue;
 
-        const float* p = bboxes_ptr + i * 18;
-        bool reg_finite = true;
-        for (int k = 0; k < 18; ++k) {
-            if (!std::isfinite(p[k])) {
-                reg_finite = false;
-                break;
-            }
-        }
-        if (!reg_finite) continue;
-
-        const Anchor& anc = anchors[i];
-        const float cx = p[0] / kPalmSize + anc.cx;
-        const float cy = p[1] / kPalmSize + anc.cy;
-        const float bw = p[2] / kPalmSize;
-        const float bh = p[3] / kPalmSize;
-        if (!std::isfinite(cx) || !std::isfinite(cy) ||
-            !std::isfinite(bw) || !std::isfinite(bh) ||
-            bw <= 0.0f || bh <= 0.0f) {
-            continue;
-        }
-
-        PalmRegion r{};
-        r.score = score;
-        r.x1 = cx - bw * 0.5f;
-        r.y1 = cy - bh * 0.5f;
-        r.x2 = cx + bw * 0.5f;
-        r.y2 = cy + bh * 0.5f;
-        bool kps_finite = std::isfinite(r.x1) && std::isfinite(r.y1) &&
-                          std::isfinite(r.x2) && std::isfinite(r.y2);
-        for (int j = 0; j < 7 && kps_finite; ++j) {
-            const float lx = (p[4 + 2 * j] + anc.cx * kPalmSize) / kPalmSize;
-            const float ly = (p[4 + 2 * j + 1] + anc.cy * kPalmSize) / kPalmSize;
-            if (!std::isfinite(lx) || !std::isfinite(ly)) {
-                kps_finite = false;
-                break;
-            }
-            r.kps[j] = {lx, ly};
-        }
-        if (kps_finite) {
-            candidates.push_back(r);
+        if (const auto palm = decode_palm(anchors[i], bboxes_ptr + i * 18, score)) {
+            candidates.push_back(*palm);
         }
     }
     return candidates;
@@ -368,22 +341,7 @@ std::vector<PalmRegion> nms_palm_regions(std::vector<PalmRegion> candidates, int
     std::sort(candidates.begin(), candidates.end(),
               [](const PalmRegion& a, const PalmRegion& b) { return a.score > b.score; });
 
-    std::vector<PalmRegion> kept;
-    kept.reserve(std::min<size_t>(static_cast<size_t>(max_hands), candidates.size()));
-    for (const auto& c : candidates) {
-        bool suppressed = false;
-        for (const auto& k : kept) {
-            if (region_iou(c, k) >= 0.45f) {
-                suppressed = true;
-                break;
-            }
-        }
-        if (!suppressed) {
-            kept.push_back(c);
-            if (static_cast<int>(kept.size()) >= max_hands) break;
-        }
-    }
-    return kept;
+    return keep_separate_boxes(candidates, static_cast<size_t>(max_hands), palms_overlap<PalmRegion>);
 }
 
 std::optional<OrientedQuad> compute_hand_quad(const PalmRegion& reg_box,
@@ -615,10 +573,7 @@ bool HandDetector::load_nets(const std::function<bool(std::string&)>& load, bool
     }
     loaded_ = true;
     backend_label_ = format_ncnn_backend_label("MediaPipe Hands", impl_->palm_net);
-    impl_->failover.reset(nullptr);
-    if (impl_->palm_net.opt.use_vulkan_compute) {
-        impl_->failover.reset([this, load, cpu_threads](std::string& e) { return load_nets(load, false, cpu_threads, e); });
-    }
+    arm_failover(impl_->failover, impl_->palm_net, [this, load, cpu_threads](std::string& e) { return load_nets(load, false, cpu_threads, e); });
     return true;
 }
 
@@ -658,34 +613,6 @@ bool HandDetector::load_from_memory(const EmbeddedModelData& palm_model,
     }, use_vulkan, cpu_threads, err);
 }
 
-bool HandDetector::load_from_memory(const char* palm_param_mem, const unsigned char* palm_bin_mem, size_t palm_bin_size,
-                                    const char* hand_param_mem, const unsigned char* hand_bin_mem, size_t hand_bin_size,
-                                    bool use_vulkan, int cpu_threads, std::string& err) {
-    size_t palm_param_len = 0;
-    size_t hand_param_len = 0;
-    if (!validate_ncnn_memory_buffers(palm_param_mem, palm_bin_mem, palm_bin_size, palm_param_len, "palm", err) ||
-        !validate_ncnn_memory_buffers(hand_param_mem, hand_bin_mem, hand_bin_size, hand_param_len, "hand landmark", err)) {
-        unload();
-        return false;
-    }
-
-    const EmbeddedModelData palm_model{
-        nullptr,
-        reinterpret_cast<const unsigned char*>(palm_param_mem),
-        palm_param_len,
-        palm_bin_mem,
-        palm_bin_size,
-    };
-    const EmbeddedModelData hand_model{
-        nullptr,
-        reinterpret_cast<const unsigned char*>(hand_param_mem),
-        hand_param_len,
-        hand_bin_mem,
-        hand_bin_size,
-    };
-    return load_from_memory(palm_model, hand_model, use_vulkan, cpu_threads, err);
-}
-
 std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int width, int height,
                                                     float palm_thres, int max_hands) const {
     std::vector<HandLandmarks> results;
@@ -703,18 +630,7 @@ std::vector<HandLandmarks> HandDetector::detect_rgb(const uint8_t* rgb, int widt
 
 bool HandDetector::find_hands(const uint8_t* rgb, int width, int height, float palm_thres, int max_hands,
                               std::vector<HandLandmarks>& results) const {
-    int w = width;
-    int h = height;
-    float scale = 1.0f;
-    if (w > h) {
-        scale = static_cast<float>(kPalmSize) / static_cast<float>(w);
-        w = kPalmSize;
-        h = std::max(1, static_cast<int>(h * scale));
-    } else {
-        scale = static_cast<float>(kPalmSize) / static_cast<float>(h);
-        h = kPalmSize;
-        w = std::max(1, static_cast<int>(w * scale));
-    }
+    const auto [w, h, scale] = fit_long_side(width, height, kPalmSize);
 
     ncnn::Mat in = ncnn_from_pixels_resize_c3(rgb, ncnn::Mat::PIXEL_RGB, width, height, w, h);
     if (in.empty()) return false;

@@ -1,0 +1,23 @@
+# Finds bugs, not style. CI runs it over src/ (see README.md).
+#
+# Left out, although their groups are on:
+#   performance-enum-size                 a smaller enum saves nothing here
+#   clang-analyzer-optin.performance.*    orders struct members by size instead of by meaning
+Checks: >
+  -*,
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-infinite-loop,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-*,
+  bugprone-exception-escape,
+  bugprone-unused-return-value,
+  bugprone-macro-parentheses,
+  bugprone-misplaced-widening-cast,
+  performance-*,
+  -performance-enum-size,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.*
+WarningsAsErrors: '*'
+# Our headers end in .hpp, those of ncnn in .h.
+HeaderFilterRegex: '/src/.*\.hpp$'

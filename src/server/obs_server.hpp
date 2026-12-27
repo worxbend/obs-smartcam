@@ -10,6 +10,7 @@
 #include "server/svg_file_writer.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -26,11 +27,17 @@ struct ServerConfig {
     std::string host = "127.0.0.1";
     int port = 8787;
     std::string out_svg_path;
+    std::string watermark_svg; // for /watermark.svg; empty = no watermark
     bool emotion_enabled = true;
     bool camera_enabled = true;
     bool auto_frame_enabled = true;
     bool reactions_enabled = true;
     bool virtual_camera_enabled = false; // keeps /api/framing/reset available without the web feed
+
+    // Not command-line options: tests change them to tell "did not wait" from "timed out".
+    std::chrono::milliseconds first_byte_timeout{500};
+    std::chrono::milliseconds request_timeout{2000}; // whole request header
+    std::chrono::milliseconds snapshot_timeout{500}; // /snapshot.jpg waiting for a frame
 };
 
 inline bool is_allowed_origin_for_request(const OriginHeader& origin, std::string_view sec_fetch_site,
@@ -102,6 +109,11 @@ private:
 
     bool open_listen_socket(const ServerConfig& cfg, ScopedFd& out_sock, std::string& err);
     void accept_loop();
+    void run_maintenance(); // drops connections that have ended
+    // Waits a moment; true if a client can be accepted. Clears `poll_wake_fd` if the wake descriptor fails.
+    bool wait_for_client(bool& poll_wake_fd) const;
+    ScopedFd accept_client(); // empty if there is none
+    void enqueue_client(ScopedFd client); // closes it if too many are waiting
     void http_worker_loop();
     HttpReadStatus read_http_request(int client_fd, std::string& out) const;
     void handle_client(ScopedFd fd);
@@ -120,6 +132,7 @@ private:
     RouteOutcome handle_control_api_route(int fd, const HttpRequestContext& req);
     RouteOutcome handle_sse_route(int fd, const HttpRequestContext& req, SseChannel& channel);
     RouteOutcome handle_emoji_route(int fd, const HttpRequestContext& req) const;
+    RouteOutcome handle_watermark_route(int fd, const HttpRequestContext& req) const;
     std::string status_json() const;
 
     ServerConfig cfg_{};

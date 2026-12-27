@@ -4,12 +4,15 @@
 #include "features/vision_types.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace ofe {
 
 struct AutoFrameConfig {
+    static constexpr float kMinSmoothTauSec = 0.05f; // the spring divides by it
+
     bool enabled = true;           // true = dynamic face-tracking crop/zoom; false = full aspect-fitted crop
     float target_aspect = 0.0f;    // <= 0 means match source camera aspect ratio
     float face_fill = 0.34f;       // desired face height fraction of framed output (0.12..0.85)
@@ -19,13 +22,6 @@ struct AutoFrameConfig {
     float smooth_tau_sec = 0.45f;  // critically-damped pan spring time constant (seconds; zoom uses 2.2x)
     float deadzone = 0.045f;       // normalized soft pan deadzone radius (zoom deadzone = 2.2x)
     int64_t lost_hold_ms = 2000;   // hold last framing for this long after face disappears
-};
-
-struct CropRect {
-    float x = 0.0f; // top-left X in source pixels
-    float y = 0.0f; // top-left Y in source pixels
-    float w = 0.0f; // width in source pixels
-    float h = 0.0f; // height in source pixels
 };
 
 struct FramingState {
@@ -51,6 +47,20 @@ struct FramingResult {
     int tracked_face_index = -1;
     CropRect crop_px{};
     FramingState state{};
+};
+
+// Numbers the framing states of a session, always rising. Overlays keep the last one, so an outage has to
+// take back its face and movement.
+class FramingSequence {
+public:
+    const FramingState& next(const FramingState& state);
+
+    // The last state without face and movement; once per outage, then nothing until next().
+    std::optional<FramingState> settle(bool camera_enabled, bool auto_frame, int64_t now_ms);
+
+private:
+    FramingState last_{};
+    bool settled_ = false;
 };
 
 // Adaptive 1-Euro low-pass filter (Casiez et al.): ultra-steady at rest, zero lag during fast motion.
@@ -171,16 +181,14 @@ std::string framing_state_to_json(const FramingState& st);
 // Parse aspect ratio string ("auto", "16:9", "4:3", "1:1", "9:16", or positive float like "1.5").
 bool parse_aspect_ratio(const std::string& spec, float& out_aspect, std::string& err);
 
+// The accepted output sizes as text, for error messages.
+std::string output_size_range();
+
 // Parse frame output size string ("auto" or "WxH", e.g. "1280x720", "720x720").
 bool parse_frame_size(const std::string& spec, int& out_w, int& out_h, std::string& err);
 
 // Compute even output dimensions matching the desired aspect ratio and optional explicit size.
 void compute_output_dimensions(int src_w, int src_h, float target_aspect,
                                int req_w, int req_h, int& out_w, int& out_h);
-
-// Sub-pixel bilinear crop and resize from RGB24 source into pre-allocated RGB24 destination.
-void crop_and_resize_rgb(const uint8_t* src_rgb, int src_w, int src_h,
-                         const CropRect& crop,
-                         uint8_t* dst_rgb, int dst_w, int dst_h);
 
 } // namespace ofe

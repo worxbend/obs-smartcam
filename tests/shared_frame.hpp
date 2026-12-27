@@ -1,6 +1,6 @@
 #pragma once
 
-#include "capture/v4l2_camera.hpp"
+#include "features/frame.hpp"
 
 #include <cstdint>
 #include <memory>

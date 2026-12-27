@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OBS SmartCam — Fluid, Flame &amp; Fireball Masks</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+  }
+  body.preview {
+    background:
+      linear-gradient(45deg, #1b202b 25%, transparent 25%),
+      linear-gradient(-45deg, #1b202b 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #1b202b 75%),
+      linear-gradient(-45deg, transparent 75%, #1b202b 75%),
+      #10131a !important;
+    background-size: 32px 32px !important;
+    background-position: 0 0, 0 16px, 16px -16px, -16px 0 !important;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #hud {
+    position: fixed;
+    left: 12px;
+    top: 12px;
+    padding: 7px 11px;
+    border-radius: 9px;
+    background: rgba(10, 12, 18, 0.78);
+    color: #e2e8f0;
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    line-height: 1.45;
+    white-space: pre-line;
+    display: none;
+    pointer-events: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  #hud.show { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script>
+(() => {
+  // @include util.js
+  // @include live_events.js
+  // @include mask_engine.js
+  // @include motion_input.js
+
+  const params = new URLSearchParams(window.location.search);
+  const STYLES = ["fluid", "flame", "fireball"];
+  const PALETTE_KEYS = Object.keys(MASK_PALETTES);
+  const MODES = ["mask", "ring", "fire"];
+
+  let style = (params.get("style") || "fluid").toLowerCase();
+  if (!STYLES.includes(style)) style = "fluid";
+
+  let modeParam = (params.get("mode") || "").toLowerCase();
+  if (modeParam === "full" || modeParam === "solid") modeParam = "fire";
+  if (modeParam === "border" || modeParam === "frame" || modeParam === "overlay") modeParam = "ring";
+  let mode = MODES.includes(modeParam) ? modeParam : (style === "fluid" ? "mask" : "fire");
+
+  const defaultPalette = style === "fluid" ? "blue" : "fire";
+  let paletteKey = (params.get("palette") || "").trim().toLowerCase();
+  if (!PALETTE_KEYS.includes(paletteKey)) paletteKey = defaultPalette;
+
+  let mirrorMode = params.get("mirror") === "1";
+  const baseSpeed = clamp(parseNum(params.get("speed"), 1.0), 0.05, 5.0);
+  const baseWobble = clamp(parseNum(params.get("wobble"), 0.065), 0.0, 0.25);
+  const radiusParam = params.get("radius");
+  function baseRadiusFor(s) {
+    const defaultRadius = s === "fluid" ? 0.42 : 0.36;
+    return clamp(parseNum(radiusParam, defaultRadius), 0.15, 0.49);
+  }
+  const intensity = clamp(parseNum(params.get("intensity"), 1.0), 0.2, 2.5);
+  const featherPx = clamp(parseNum(params.get("feather"), 0), 0, 40);
+  const motionEnabled = params.get("motion") !== "0";
+  const motionGain = clamp(parseNum(params.get("motionGain"), 1.0), 0.0, 3.0);
+  const reactive = params.get("reactive") === "1";
+  const preview = params.get("preview") === "1";
+  const debug = params.get("debug") === "1";
+
+  if (preview) document.body.classList.add("preview");
+  const hud = document.getElementById("hud");
+  let lastHudText = "";
+  if (debug) hud.classList.add("show");
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d", { alpha: true });
+
+  // Offscreen layer for hollow ring compositing and single-pass feathered mask blur
+  const fxCanvas = document.createElement("canvas");
+  fxCanvas.width = 0;
+  fxCanvas.height = 0;
+  const fxCtx = fxCanvas.getContext("2d", { alpha: true });
+
+  let w = 0, h = 0, dpr = 1;
+  function needsFxCanvas() {
+    return mode === "ring" || (mode === "mask" && featherPx > 0);
+  }
+  function syncFxCanvasSize() {
+    const need = needsFxCanvas();
+    const fw = need ? w : 0;
+    const fh = need ? h : 0;
+    if (fxCanvas.width !== fw || fxCanvas.height !== fh) {
+      fxCanvas.width = fw;
+      fxCanvas.height = fh;
+    }
+  }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    w = Math.max(1, Math.floor(window.innerWidth * dpr));
+    h = Math.max(1, Math.floor(window.innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    syncFxCanvasSize();
+  }
+  resize();
+  window.addEventListener("resize", resize);
+
+  const engine = createMaskEngine({
+    points: 160,
+    maxSurge: 1.4,
+    maxActivity: 1.35,
+    fluid: {
+      squash: 0.24, ripple: 0.036, slosh: 0.14, wobbleGain: 0.9,
+      waves: [[2, 0.42, 0.72, 0.3], [3, 0.30, -1.13, 1.7], [4, 0.16, 1.61, 3.1], [5, 0.08, -2.07, 4.8], [6, 0.04, 2.53, 1.1]]
+    },
+    flame: {
+      body: (t, up, surge) => 1 + (0.018 * Math.sin(t * 2.6 + up * 2) + 0.03 * surge),
+      rise: [0.17, 0.20, 0.12], turbulence: 0.35, flicker: 0.035, flickerGain: 1.1
+    },
+    fireball: {
+      tail: [0.28, 0.16], tailFlicker: [0.72, 0.45], bow: { max: 0.08, gain: 0.065 }, corona: [0.06, 0.11, 0.09], surge: 0.02
+    },
+    tongues: {
+      length: [0.16, 0.24], base: [0.085, 0.035],
+      stops: [[0, "core", 0.42, 0.25], [0.28, "inner", 0.55, 0.2], [0.68, "mid", 0.34, 0.16]]
+    },
+    particles: {
+      max: 150,
+      rate: { fluid: [6, 28, 0], fire: [26, 72, 90] },
+      out: [0.28, 0.55, 0.75, 0.7], windX: [1.2, 0.9], windY: 1.1, lift: [0.85, 0.7], fall: 0.25,
+      size: { fluid: [2.2, 3.8], fire: [1.8, 4.2] }, sizeScale: [0.8, 0.4], life: { fluid: [0.42, 0.55], fire: [0.42, 0.78] },
+      drag: { fluid: 2.4, fire: 1.3 }, pull: 0.8, rise: 0.55, glowStop: [0.45, 0.70], glowRadius: 2.4
+    }
+  });
+  const { phys } = engine;
+  const motionInput = createMotionInput(phys, motionGain);
+
+  const pointer = { active: false, x: 0, y: 0, movedAt: 0 };
+
+  function resetMotion() {
+    motionInput.reset();
+    engine.reset();
+  }
+
+  function clearPointer() {
+    if (!pointer.active) return;
+    pointer.active = false;
+    motionInput.reset();
+  }
+
+  // With ?preview=1 or ?debug=1 the pointer moves the mask.
+  if (preview || debug) {
+    window.addEventListener("pointermove", (e) => {
+      const now = performance.now();
+      const x = e.clientX / Math.max(1, window.innerWidth);
+      const y = e.clientY / Math.max(1, window.innerHeight);
+      if (pointer.active) {
+        const dt = Math.max(0.008, (now - pointer.movedAt) * 0.001);
+        phys.rawVx = Math.tanh(((x - pointer.x) / dt) * 0.9);
+        phys.rawVy = Math.tanh(((y - pointer.y) / dt) * 0.9);
+        phys.rawEnergy = Math.min(1.0, Math.hypot(phys.rawVx, phys.rawVy) * 1.15);
+      }
+      Object.assign(pointer, { active: true, x, y, movedAt: now });
+    });
+    document.documentElement.addEventListener("pointerleave", clearPointer);
+    document.addEventListener("mouseleave", clearPointer);
+    window.addEventListener("blur", clearPointer);
+  }
+
+  // One stream for the movement and one for the emotion, so that each reconnects on its own.
+  const streams = [];
+  if (window.location.protocol !== "file:") {
+    if (motionEnabled) {
+      streams.push(createEventStream("/api/framing/events", {
+        onState(st) {
+          if (!pointer.active) motionInput.read(st, mirrorMode);
+        },
+        onError() {
+          if (!pointer.active) motionInput.reset();
+        }
+      }));
+    }
+    if (reactive) {
+      streams.push(createEventStream("/api/emotion/events", {
+        onState(st) {
+          phys.emoTarget = st && st.enabled !== false && st.visible
+            ? (Number.isFinite(st.confidence) ? clamp(st.confidence, 0, 1) : 0.7)
+            : 0;
+        },
+        onError() { phys.emoTarget = 0; }
+      }));
+    }
+  }
+
+  let rafId = null;
+  let lastTs = performance.now();
+
+  // The movement input runs out when the pointer rests or the updates pause.
+  function decayInput(now, dt) {
+    if (pointer.active) {
+      const restedMs = now - pointer.movedAt;
+      if (restedMs > 600) clearPointer(); // the camera counts again
+      else if (restedMs > 90) fadeMotion(phys, dt);
+    }
+    if (!pointer.active) motionInput.fadeWhenStale(now, dt);
+  }
+
+  function drawMaskMode(f) {
+    const calm = style === "fluid" && f.act <= 0.25; // no drops then
+    if (!calm) engine.spawnParticles(f);
+    if (featherPx === 0) {
+      engine.drawWhiteMask(ctx, f);
+      return;
+    }
+    fxCtx.clearRect(0, 0, w, h);
+    engine.drawWhiteMask(fxCtx, f);
+    ctx.save();
+    ctx.filter = `blur(${featherPx * dpr}px)`;
+    ctx.drawImage(fxCanvas, 0, 0);
+    ctx.restore();
+  }
+
+  // A glowing frame with a transparent inside.
+  function drawRingMode(f) {
+    const { pal, act, cx, cy, r0 } = f;
+    const fluid = style === "fluid";
+    fxCtx.clearRect(0, 0, w, h);
+    fxCtx.save();
+    fxCtx.globalCompositeOperation = "lighter";
+    const bloom = fxCtx.createRadialGradient(cx, cy, r0 * 0.82, cx, cy, r0 * (1.42 + 0.25 * act));
+    bloom.addColorStop(0.0, rgba(pal.inner, 0.0));
+    bloom.addColorStop(0.32, rgba(pal.mid, (fluid ? 0.24 : 0.42) * intensity));
+    bloom.addColorStop(0.7, rgba(pal.outer, (fluid ? 0.12 : 0.24) * intensity));
+    bloom.addColorStop(1.0, rgba(pal.outer, 0.0));
+    fxCtx.fillStyle = bloom;
+    fxCtx.beginPath();
+    fxCtx.arc(cx, cy, r0 * (1.45 + 0.25 * act), 0, Math.PI * 2);
+    fxCtx.fill();
+    fxCtx.restore();
+
+    if (!fluid) engine.drawTongues(fxCtx, f);
+    engine.drawHollowRim(fxCtx, f);
+    engine.spawnParticles(f);
+    engine.drawParticles(fxCtx, f);
+    ctx.drawImage(fxCanvas, 0, 0);
+  }
+
+  // The whole shape filled with fire (or liquid).
+  function drawFireMode(f) {
+    const { pal, act, speed, moveAngle, cx, cy, r0 } = f;
+    const haloR = r0 * (1.52 + 0.26 * act);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const halo = ctx.createRadialGradient(cx, cy, r0 * 0.25, cx, cy, haloR);
+    halo.addColorStop(0.0, rgba(pal.core, 0.65));
+    halo.addColorStop(0.42, rgba(pal.inner, 0.45));
+    halo.addColorStop(0.75, rgba(pal.outer, 0.22));
+    halo.addColorStop(1.0, rgba(pal.outer, 0.0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (style !== "fluid") engine.drawTongues(ctx, f);
+
+    ctx.save();
+    ctx.shadowBlur = 0;
+    // The hottest spot stays a little behind the movement.
+    const body = ctx.createRadialGradient(cx - phys.vx * r0 * 0.14, cy - phys.vy * r0 * 0.14, r0 * 0.08, cx, cy, r0 * 1.18);
+    body.addColorStop(0.0, rgba(pal.core, 0.98));
+    body.addColorStop(0.42, rgba(pal.inner, 0.96));
+    body.addColorStop(0.78, rgba(pal.mid, 0.94));
+    body.addColorStop(1.0, rgba(pal.outer, 0.9));
+    traceContour(ctx, f.pts);
+    ctx.fillStyle = body;
+    ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    engine.strokeRim(ctx, f, [["glow", 0.18, 28], ["glow", 0.30, 14], ["inner", 0.42, 5]]);
+    ctx.restore();
+
+    // A bright arc in front of a moving fireball.
+    if (style === "fireball" && speed > 0.15) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = rgba(pal.core, Math.min(0.85, speed * 0.85));
+      ctx.lineWidth = (4 + speed * 4) * dpr;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(cx, cy, r0 * 0.96, moveAngle - 0.7, moveAngle + 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    engine.spawnParticles(f);
+    engine.drawParticles(ctx, f);
+  }
+
+  function updateHud() {
+    const hudText =
+      `MASK: style=${style} | mode=${mode} | palette=${paletteKey}\n` +
+      `motion: vx=${phys.vx.toFixed(2)} vy=${phys.vy.toFixed(2)} energy=${phys.energy.toFixed(2)} surge=${phys.surge.toFixed(2)}\n` +
+      `keys: 1 fluid · 2 flame · 3 fireball · v mode · p palette · m mirror`;
+    if (hudText !== lastHudText) {
+      lastHudText = hudText;
+      hud.textContent = hudText;
+    }
+  }
+
+  function draw(now) {
+    rafId = null;
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
+    lastTs = now;
+    decayInput(now, dt);
+
+    const frame = engine.step(dt, {
+      style, palette: paletteKey, intensity, wobble: baseWobble, tempo: baseSpeed, dpr,
+      cx: w * 0.5,
+      cy: h * (style === "flame" ? 0.54 : 0.5),
+      r0: Math.min(w, h) * baseRadiusFor(style)
+    });
+    frame.pts = engine.contour(frame);
+
+    ctx.clearRect(0, 0, w, h);
+    if (mode === "mask") drawMaskMode(frame);
+    else if (mode === "ring") drawRingMode(frame);
+    else drawFireMode(frame);
+    if (debug) updateHud();
+
+    if (pageActive()) rafId = requestAnimationFrame(draw);
+  }
+
+  function startLoop() {
+    if (rafId !== null || !pageActive()) return;
+    lastTs = performance.now();
+    rafId = requestAnimationFrame(draw);
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "1") {
+      if (style !== "fluid") { style = "fluid"; engine.clearParticles(); }
+    } else if (e.key === "2") {
+      if (style !== "flame") { style = "flame"; engine.clearParticles(); }
+    } else if (e.key === "3") {
+      if (style !== "fireball") { style = "fireball"; engine.clearParticles(); }
+    } else if (e.key === "v" || e.key === "V") {
+      mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
+      engine.clearParticles();
+      syncFxCanvasSize();
+    } else if (e.key === "p" || e.key === "P") {
+      paletteKey = PALETTE_KEYS[(PALETTE_KEYS.indexOf(paletteKey) + 1) % PALETTE_KEYS.length];
+    } else if (e.key === "m" || e.key === "M") {
+      mirrorMode = !mirrorMode;
+      phys.rawVx = -phys.rawVx;
+    }
+  });
+
+  function clearCanvases() {
+    ctx.clearRect(0, 0, w, h);
+    if (fxCanvas.width > 0 && fxCanvas.height > 0) {
+      fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    }
+  }
+
+  watchPage({
+    start() {
+      resize();
+      streams.forEach((s) => s.connect());
+      startLoop();
+    },
+    stop() {
+      stopLoop();
+      clearCanvases();
+      pointer.active = false;
+      resetMotion();
+      streams.forEach((s) => s.disconnect());
+    },
+    online() { streams.forEach((s) => s.retryNow()); }
+  });
+
+  streams.forEach((s) => s.connect());
+  startLoop();
+})();
+</script>
+</body>
+</html>

@@ -22,18 +22,8 @@ public:
     bool load(EmotionModelKind kind, const std::string& param_path, const std::string& bin_path,
               bool use_vulkan, int cpu_threads, std::string& err);
 
-    // Load emotion model from a bounded embedded descriptor using param_size directly (no strnlen).
+    // `model.bin_data` must stay valid as long as this object: ncnn uses the weights in place.
     bool load_from_memory(EmotionModelKind kind, const EmbeddedModelData& model,
-                          bool use_vulkan, int cpu_threads, std::string& err);
-
-    // Load emotion model from in-memory buffers (e.g. embedded .rodata models).
-    // Preconditions:
-    // - param_mem must be NUL-terminated plain ncnn param text.
-    // - bin_mem must remain valid for the entire lifetime of this EmotionClassifier (ncnn
-    //   references weights zero-copy in place; static storage is recommended) and must
-    //   be at least 4-byte aligned ((reinterpret_cast<uintptr_t>(bin_mem) % 4) == 0).
-    bool load_from_memory(EmotionModelKind kind, const char* param_mem,
-                          const unsigned char* bin_mem, size_t bin_size,
                           bool use_vulkan, int cpu_threads, std::string& err);
 
     // Classify a cropped face region inside an RGB24 frame. If it fails, top_confidence is 0.
@@ -45,10 +35,11 @@ public:
     std::string model_name() const { return model_name_; }
     std::string backend_label() const { return backend_label_; }
 
-    // For tests: the next `runs` model runs on the GPU fail.
+private:
+    // The next `runs` runs on the GPU fail. For tests, see tests/model_faults.hpp.
+    friend struct ModelFaults;
     void fail_next_runs(int runs);
 
-private:
     void prepare_metadata(EmotionModelKind kind);
     // Loads what prepare_metadata() described with `load`, which is kept to repeat it on the CPU.
     bool load_net(const std::function<bool(std::string&)>& load, bool use_vulkan, int cpu_threads, std::string& err);

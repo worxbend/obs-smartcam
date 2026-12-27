@@ -29,6 +29,7 @@ On Linux, opening a V4L2 webcam from an AI tool normally locks OBS Studio out of
 | **Gesture Reactions** | `/reactions` | **MediaPipe Hands** (BlazePalm + 21-point 3D landmarks for up to 2 hands) driving **8 flat animated effects** (hearts, balloons, confetti, fireworks, meteor shower, music, thumbs up and down). | `--reactions` / `--no-reactions` |
 | **Background Removal** | `/camera`, `/video`, virtual camera | Shows only you, on green for OBS's **Chroma Key** filter, or in front of a blurred room, a plain color or your own picture. Runs on the Vulkan GPU. If it ever fails, your room stays hidden. | `--remove-background` / `--no-remove-background` (off by default)<br>`--background blur` |
 | **Sharper Picture** | `/camera`, `/video`, virtual camera | Captures at 1080p, so zooming in keeps real detail, and sharpens on the GPU. | `--enhance` / `--no-enhance` (off by default) |
+| **Watermark** | `/camera`, `/all`, virtual camera | The Linux logo, "linux-camera" and the name of your distribution in the corner of the picture. | `--watermark` (off by default) |
 | **Virtual Camera** | V4L2 device | Sends the auto-framed video to a `v4l2loopback` device, so Zoom, Meet, Discord and OBS see it as a normal webcam. Best-effort: if the device is missing or busy, everything else keeps running and it reconnects by itself. | `--virtual-cam` / `--no-virtual-cam` (off by default) |
 | **Animated Emotion Overlays** | `/emotion` *(alias `/`)* | **EmotiEffLib** 8-class facial expression classifier with neutral baseline calibration, hysteresis + hold smoothing, and **flat rounded-square faces** that blink, look around and morph between 40+ expressions at random. | `--emotion` / `--no-emotion` |
 | **Fluid, Flame & Fireball Masks** | `/mask`, `/camera` | Movement-reactive **Fluid Organic**, **Flame**, and **360° Comet Fireball** masks driven at 30 FPS by real-time face velocity + body motion — sloshing liquid ripples, wind-sheared flames, trailing meteor sparks, and 5 color palettes (`fire`, `blue`, `plasma`, `emerald`, `void`). | Always available |
@@ -39,7 +40,7 @@ On Linux, opening a V4L2 webcam from an AI tool normally locks OBS Studio out of
 
 ## ⚡ Quick Start: Run & Connect to OBS in 60 Seconds
 
-Every release is a **100% self-contained single Linux binary** (`amd64` & `arm64`) with **zero non-glibc shared libraries**, static **ncnn Vulkan + CPU**, static **libturbojpeg**, built-in pthread OpenMP, and **all 8 AI models embedded directly in demand-paged `.rodata`** (unselected models are never paged into RAM).
+Every release is a **100% self-contained single Linux binary** (`amd64` & `arm64`) with **zero non-glibc shared libraries**, static **ncnn Vulkan + CPU**, static **libturbojpeg**, built-in pthread OpenMP, and **all AI models embedded directly in demand-paged `.rodata`** (unselected models are never paged into RAM).
 
 ### 1. Install
 
@@ -187,7 +188,7 @@ flowchart LR
 - `src/vision/` — unified `FaceDetector` (`scrfd_10g_kps`, `scrfd_2.5g_kps`, `RetinaFace_mobile320`), `HandDetector` (MediaPipe BlazePalm + upright pure-C++ bilinear affine warp + 21-point landmarks), and optional `EmotionClassifier`, `BackgroundRemover` (PP-HumanSeg or Robust Video Matting) and `FrameSharpener`.
 - `src/features/` — pure-C++ zero-dependency feature logic (`AutoFramer`, `EmotionTrigger` / `NeutralCalibrator`, `ReactionTrigger`) compiled into `obs_smartcam_core` for fast millisecond unit testing.
 - `src/overlay/` — native drawing of the reactions and emotion faces for the virtual camera, with the same shapes as the browser pages.
-- `src/server/` — `ObsServer` with isolated SSE channels, threaded MJPEG broadcaster (0% encoding overhead when idle), REST control API, and split inline web assets under `src/server/web/`.
+- `src/server/` — `ObsServer` with isolated SSE channels, threaded MJPEG broadcaster (0% encoding overhead when idle), REST control API, and the overlay pages in `src/server/web/*.html` with the scripts they share, built into the binary.
 
 ---
 
@@ -207,6 +208,7 @@ Integrate with **Stream Deck**, OBS scripts, or shell hotkeys:
 | `GET /api/emotion/state` & `GET /api/emotion/events` | Current emotion JSON snapshot / live SSE stream *(legacy aliases: `/api/state`, `/events`)* |
 | `POST /api/calibrate` & `POST /api/calibrate/reset` | Live neutral-face calibration (fixes high-mounted webcam resting-Anger bias) |
 | `GET /emoji/<Emotion>.svg` | Flat SVG face that blinks, for any of the 8 emotions |
+| `GET /watermark.svg` | The `--watermark` picture; empty without that option |
 | `GET /emoji/art.json` | Outlines and expressions used by the overlay pages |
 
 ---
@@ -240,7 +242,7 @@ Integrate with **Stream Deck**, OBS scripts, or shell hotkeys:
 | `-d, --device <idx\|/dev/...>` | interactive | Camera index (`0`) or device path (`/dev/video0`) |
 | `--width` / `--height` / `--fps` | `1280` / `720` / `30` | V4L2 capture resolution and frame rate |
 | `--face-model <name>` | `scrfd_10g_kps` | `scrfd_10g_kps` (best accuracy & 5-pt landmarks), `scrfd_2.5g_kps` (fast), or `retinaface_320` |
-| `--face-size <px>` | `480` | SCRFD input long-edge size (`640` for distant faces) |
+| `--face-size <px>` | `480` | SCRFD input long-edge size, `256`..`960` in steps of 32 (`640` for distant faces) |
 | `--face-conf <0..1>` | `0.45` | Face detector confidence threshold |
 | `--image <file.jpg>` | — | Print the detections in one JPEG image and exit. There is no video, so options that change the picture have no effect |
 | `--replay <file.mjpeg>` | — | For developers: play an MJPEG file in a loop at `--fps` instead of a camera. Its picture size is used as is |
@@ -253,11 +255,12 @@ Integrate with **Stream Deck**, OBS scripts, or shell hotkeys:
 | `--sharpness <0..1>` | `0.5` | Sharpening strength (implies `--enhance`) |
 | `--remove-background` / `--no-remove-background` | off | Show only you, on a green background, in the web feed and the virtual camera. In OBS, add a **Chroma Key** filter to make it transparent |
 | `--background <what>` | `green` | What to show behind you: `green`, `blur`, a color like `#1e1e2e`, or a JPEG file (implies `--remove-background`) |
+| `--watermark` | off | Show the Linux logo, "linux-camera" and your distribution's name over `/camera` (always readable, also with `?mirror=1`) and in the virtual camera. `/video` and `/snapshot.jpg` stay clean |
 | `--frame-size <WxH>` | `auto` | Output stream resolution (e.g. `1280x720`, `720x720`) |
 | `--frame-fill <0.12..0.85>` | `0.34` | Desired face height fraction in framed output |
 | `--frame-headroom <0.18..0.65>` | `0.42` | Vertical face anchor from top of crop |
 | `--frame-min-zoom` / `--frame-max-zoom` | `1.0` / `2.4` | Digital zoom bounds relative to full fitted crop |
-| `--frame-smooth <sec>` | `0.45` | Critically-damped gimbal spring pan time constant (`2.2×` for zoom) |
+| `--frame-smooth <sec>` | `0.45` | Critically-damped gimbal spring pan time constant, `0.05`..`3` (`2.2×` for zoom) |
 | `--frame-deadzone <0..0.35>` | `0.045` | Soft anti-jitter deadzone radius |
 | `--frame-lost-ms <ms>` | `2000` | Hold last crop after face disappears before smoothly zooming out |
 | `--jpeg-quality <30..98>` | `85` | MJPEG stream compression quality |
@@ -276,8 +279,8 @@ If background removal fails while running, only the new background is shown, nev
 ### Hand Gesture Reactions (`/reactions`)
 | Flag | Default | Description |
 |---|---|---|
-| `--reaction-hold-ms <ms>` | `750` | Steady gesture hold duration before firing |
-| `--reaction-cooldown-ms <ms>` | `4000` | Minimum cooldown between triggers |
+| `--reaction-hold-ms <ms>` | `750` | Steady gesture hold duration before firing (`0`..`600000`; `0` fires as soon as the gesture is seen) |
+| `--reaction-cooldown-ms <ms>` | `4000` | Minimum cooldown between triggers (`0`..`600000`; `0` = none, but the gesture must still be released first) |
 | `--hand-conf <0..1>` | `0.42` | BlazePalm palm detection threshold |
 | `--hand-skip <n>` | `1` | Run hand detection at most every N frames. Emotion and hands run on their own thread, up to ~15 times per second, so values above `2` are needed to lower GPU cost further |
 
@@ -285,13 +288,13 @@ If background removal fails while running, only the new background is shown, nev
 | Flag | Default | Description |
 |---|---|---|
 | `-m, --model <name>` | `enet_b0_8_best_vgaf` | `enet_b0_8_best_vgaf` (best accuracy) or `mbf_va_mtl` (fastest + Valence/Arousal) |
-| `-t, --threshold <0..1>` | `0.65` | Confidence threshold to show emoji |
-| `--hysteresis <0..1>` | `0.10` | Release hysteresis below threshold to prevent flicker |
+| `-t, --threshold <0..1>` | `0.65` | Confidence threshold to show emoji, used within `0.01`..`0.99` |
+| `--hysteresis <0..1>` | `0.10` | Release hysteresis below threshold to prevent flicker, at most `0.9` × threshold |
 | `--hold-ms <ms>` | `1500` | Minimum emoji display duration |
 | `--smooth <0..0.95>` | `0.45` | EMA probability smoothing factor |
 | `--emotions <csv>` | non-Neutral | Subset (`Anger,Contempt,Disgust,Fear,Happiness,Neutral,Sadness,Surprise,all`) |
 | `--include-neutral` | off | Also allow `Neutral` to trigger an emoji |
-| `--calibrate` / `--calibrate-ms` | off / `2500` | Record resting neutral face at startup and subtract baseline logit bias |
+| `--calibrate` / `--calibrate-ms` | off / `2500` | Record resting neutral face at startup (for `200`..`60000` ms) and subtract baseline logit bias |
 | `--neutral-bias <f>` | `2.5` | Neutral logit prior after calibration |
 | `--out-svg <path>` | — | Optional atomic SVG file output for OBS Image Source |
 
@@ -359,6 +362,8 @@ v4l2-ctl -d /dev/video0 -c zoom_absolute=100
 
 ## 🛠 Build From Source
 
+> `main` may describe options that are not released yet (see the [latest release](https://github.com/worxbend/obs-smartcam/releases/latest)). The website is published with each stable release. A build without `-DSMARTCAM_VERSION` reports the next version with `-dev`.
+
 ```bash
 # Ubuntu / Debian build dependencies
 sudo apt-get install build-essential cmake ninja-build pkg-config libturbojpeg0-dev
@@ -370,6 +375,27 @@ ctest --test-dir build --output-on-failure
 
 # Package self-contained binary, .tar.gz, .deb, and SHA256SUMS into dist/
 ./scripts/package.sh
+```
+
+### Check the code
+
+```bash
+# Look for bugs (.clang-tidy); a configured build directory is enough
+cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy -p build --quiet
+
+# Check the format of the C++ lines changed since origin/main
+./scripts/check_format.sh
+
+# Feed random input to the HTTP parser (or mjpeg_replay_fuzz) for a minute; needs Clang
+cmake -S . -B build-fuzz -G Ninja -DSMARTCAM_FUZZERS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build-fuzz && mkdir -p build-fuzz/new
+build-fuzz/tests/fuzz/http_protocol_fuzz -max_total_time=60 build-fuzz/new tests/fuzz/corpus/http
+
+# See which lines the tests run; needs gcovr
+cmake -S . -B build-coverage -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSMARTCAM_COVERAGE=ON
+cmake --build build-coverage && ctest --test-dir build-coverage
+gcovr --root . --filter src/ build-coverage
 ```
 
 ### Measure performance
