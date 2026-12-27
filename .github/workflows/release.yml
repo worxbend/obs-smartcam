@@ -37,7 +37,11 @@ jobs:
         if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
-        run: ./scripts/check_release.sh "${TAG}"
+        run: |
+          # checkout replaces an annotated tag by its commit; its message belongs in the release notes
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          ./scripts/check_release.sh "${TAG}"
+          ./scripts/release_notes.sh "${TAG}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Validate scripts
         run: |
@@ -397,6 +401,12 @@ jobs:
       attestations: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # release_notes.sh lists the commits since the previous tag
+
       - name: Download all architecture artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -476,10 +486,16 @@ jobs:
           fi
           echo "prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
 
+          # checkout replaces an annotated tag by its commit; its message belongs in the notes
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          WHATS_NEW="$(./scripts/release_notes.sh "${TAG}")"
+
           cat > release-body.md <<EOF
           ## 🎥 obs-smartcam \`${TAG}\` — Self-Contained Linux AI Webcam Studio
 
           Every binary in this release is a **100% self-contained single executable** — built on **Ubuntu 22.04** (\`glibc >= 2.35\`) with **zero non-glibc shared libraries**, static **ncnn + Vulkan GPU** (automatic CPU fallback), static **libturbojpeg**, built-in pthread OpenMP, and **all AI models embedded directly in demand-paged \`.rodata\`** (\`scrfd_10g_kps\`, \`scrfd_2.5g_kps\`, \`RetinaFace_mobile320\`, MediaPipe \`palm_full\` + \`hand_full\`, \`enet_b0_8_best_vgaf\`, \`mbf_va_mtl\`, and \`pphumanseg\`).
+
+          ${WHATS_NEW}
 
           ### ⚡ One-Line Install (Auto-detects \`amd64\` / \`arm64\` + Verifies SHA-256)
           \`\`\`bash

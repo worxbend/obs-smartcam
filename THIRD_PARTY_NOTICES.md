@@ -35,7 +35,7 @@ and therefore not part of the source code or the release binaries. Those terms a
 | Part | Source | License |
 |---|---|---|
 | Letters | Outlines of [DejaVu Sans Bold](https://dejavu-fonts.github.io/) 2.37, printable ASCII only | Bitstream Vera and Arev font licenses, below |
-| Logo | SVG Repo, `linux-svgrepo-com.svg` | To be confirmed before publishing |
+| Logo | ["Linux" from the Logo Set on SVG Repo](https://www.svgrepo.com/svg/7095/linux), drawn as outlines | [SVG Repo License](https://www.svgrepo.com/page/licensing/#SVG%20Repo): free to use, no attribution required |
 
 <details>
 <summary>DejaVu font license</summary>
