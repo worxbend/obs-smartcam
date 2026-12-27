@@ -51,6 +51,11 @@ for (const line of lines) {
 }
 assert(cases.D === 8 && cases.R > 0 && cases.F > 0, `art_dump printed too little: ${JSON.stringify(cases)}`);
 
+// The preview keys of /reactions?debug=1 play every reaction that the app knows.
+const preview = JSON.parse(/const PREVIEW = (\[.*\]);/.exec(read("src/server/web/reactions.html"))[1]);
+const reactions = lines.filter((line) => line.startsWith("D ")).map((line) => line.split(" ")[1]);
+assert.deepEqual(preview.toSorted(), reactions.toSorted(), "src/server/web/reactions.html: PREVIEW");
+
 // The site has its own copy of the outlines that the reactions use.
 const siteArt = JSON.parse(/^ *const art = (.*);$/m.exec(read("docs/js/reaction-player.js"))[1]);
 assert.deepEqual(siteArt.outlines, art.outlines.slice(0, siteArt.outlines.length), "docs/js/reaction-player.js: outlines");
