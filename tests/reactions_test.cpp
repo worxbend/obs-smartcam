@@ -188,6 +188,8 @@ void test_http_reactions_page_and_trigger_endpoint() {
 
     const std::string bad_resp = http_request(port, "POST", "/api/reactions/trigger?name=invalid");
     CHECK(bad_resp.find("400 Bad Request") != std::string::npos);
+    CHECK(bad_resp.ends_with("\r\n\r\n"
+                             R"({"ok":false,"error":"invalid_reaction","valid":["thumbs_up","thumbs_down","balloons","confetti","fireworks","rain","hearts","lasers"]})"));
 
     server.stop();
 }
