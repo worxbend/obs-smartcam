@@ -269,6 +269,356 @@ private:
     Art& art_;
 };
 
+void draw_anger(Builder& b, Face& f) {
+    f.rgb = 0xf46d2f;
+    f.glance = 2.0;
+    Pose rest;
+    rest.shake = 0.4;
+    b.dots(rest, 4.4, 6.0, 33, 43);
+    b.angry_brows(rest);
+    b.one(rest, kMouth, mouth(33, 67, 74, -15, -4));
+
+    Pose grit = rest;
+    grit.shake = 1.6;
+    b.teeth(grit, 68, 50, 19);
+
+    Pose yell = rest;
+    yell.shake = 1.2;
+    yell.bounce = 5;
+    yell.talk = 0.22;
+    b.angry_brows(yell, 23);
+    b.one(yell, kMouth, mouth(28, 72, 60, -8, 30));
+    b.one(yell, kIn1, mouth(38, 62, 80, -8, 6), kTongue);
+
+    Pose glare = rest;
+    glare.eyes_move = false;
+    glare.tilt = -5;
+    b.both(glare, kEyeL, line({26, 42}, {41, 44}, 5.5));
+    b.one(glare, kMouth, wave(32, 68, 71, 3, 2.0, 4.6));
+
+    Pose taped = rest;
+    taped.shake = 1.0;
+    b.one(taped, kMouth, cross(50, 70, 17, 10));
+
+    Pose boil = rest; // puffed up, about to burst
+    boil.shake = 2.2;
+    boil.eyes_move = false;
+    b.squint_eyes(boil);
+    b.angry_brows(boil, 22);
+    b.both(boil, kBackL, ellipse(20, 64, 14, 12), 0xdb3d1c);
+    b.one(boil, kMouth, wave(41, 59, 70, 2, 1.5, 4.6));
+    f.poses = {rest, grit, yell, glare, taped, boil};
+    f.emitters = {{Sprite::Dot, kWhite, 4, 22, -14, -26, 1300, 0, 13, 5}, {Sprite::Dot, kWhite, 96, 22, 14, -26, 1300, 500, 13, 5},
+                  {Sprite::Dot, kWhite, 4, 22, -14, -26, 1100, 600, 10, 2}, {Sprite::Dot, kWhite, 96, 22, 14, -26, 1100, 100, 10, 2}};
+}
+
+void draw_contempt(Builder& b, Face& f) {
+    f.rgb = 0x9696a0;
+    f.glance = 2.5;
+    Pose rest;
+    b.one(rest, kEyeL, mouth(28, 40, 39.5, 0, 9));
+    b.one(rest, kEyeR, mouth(68, 80, 39.5, 0, 9));
+    b.both(rest, kBrowL, line({19, 38}, {42, 38}, 4.4));
+    b.one(rest, kMouth, curve({34, 68}, {56, 74}, {68, 60}, 5));
+
+    Pose shades = rest;
+    shades.eyes_move = false;
+    shades.tilt = 4;
+    b.shades(shades);
+    b.one(shades, kMouth, curve({36, 70}, {60, 76}, {72, 60}, 6.5));
+
+    Pose roll = rest;
+    roll.tilt = -4;
+    roll.eyes_move = false;
+    b.round_eyes(roll, 11, 4.6);
+    b.one(roll, kEyeL, ellipse(33, 31, 4.6, 4.6));
+    b.one(roll, kEyeR, ellipse(73, 31, 4.6, 4.6));
+    b.both(roll, kBrowL, curve({19, 26}, {30, 17}, {41, 24}, 4));
+    b.one(roll, kMouth, line({36, 70}, {64, 70}, 5));
+
+    Pose brow = rest;
+    brow.tilt = 6;
+    b.one(brow, kBrowR, curve({60, 26}, {71, 15}, {82, 27}, 4.6));
+    b.one(brow, kEyeR, ellipse(74, 40, 4.6, 6));
+    b.one(brow, kMouth, curve({36, 71}, {50, 71}, {64, 64}, 5));
+
+    Pose blank = rest; // "= ="
+    blank.eyes_move = false;
+    b.both(blank, kEyeL, line({19, 45}, {42, 45}, 3.6));
+    b.both(blank, kBrowL, line({19, 37}, {42, 37}, 3.6));
+    b.one(blank, kMouth, line({42, 68}, {58, 68}, 4.6));
+    b.one(blank, kOver1, drop(86, 24, 26), kWhite);
+
+    Pose sigh = rest;
+    sigh.bounce = 0;
+    sigh.eyes_move = false;
+    b.shut_eyes(sigh);
+    b.one(sigh, kMouth, mouth(43, 57, 70, -5, 5));
+    f.poses = {rest, shades, roll, brow, blank, sigh};
+    f.emitters = {{Sprite::Dot, kWhite, 58, 74, 34, 6, 1200, 0, 12, 5}};
+}
+
+void draw_disgust(Builder& b, Face& f) {
+    f.rgb = 0x86b34c;
+    f.glance = 2.0;
+    const uint32_t cheek = 0x6b9638;
+    Pose rest;
+    b.dots(rest, 4.4, 4.2, 32, 43);
+    b.both(rest, kBrowL, curve({19, 34}, {31, 32}, {42, 38}, 4.6));
+    b.blush(rest, cheek);
+    b.one(rest, kMouth, wave(28, 72, 70, 3.6, 2.0, 4.8));
+
+    Pose dizzy = rest;
+    dizzy.tilt = 7;
+    dizzy.eyes_move = false;
+    b.both(dizzy, kEyeL, cross(30, 40, 10, 5));
+    dizzy.parts[kBrowL].reset();
+    dizzy.parts[kBrowR].reset();
+    b.one(dizzy, kMouth, wave(24, 76, 70, 4, 2.5, 4.8));
+
+    Pose bleh = rest;
+    bleh.shake = 0.8;
+    bleh.eyes_move = false;
+    b.squint_eyes(bleh);
+    b.worried_brows(bleh, 25);
+    b.one(bleh, kMouth, mouth(31, 69, 60, 0, 17));
+    b.one(bleh, kIn1, round_rect(50, 76, 19, 26, 9.4), kTongue);
+    b.one(bleh, kIn2, line({50, 66}, {50.01, 79}, 2), 0xc93f5e);
+
+    Pose gulp = rest;
+    gulp.shake = 0.7;
+    b.both(gulp, kBackL, ellipse(21, 66, 15, 13), cheek);
+    b.round_eyes(gulp, 10, 3.6);
+    b.worried_brows(gulp, 20);
+    b.one(gulp, kMouth, wave(40, 60, 70, 2, 1.5, 4.6));
+
+    Pose sick = rest;
+    sick.shake = 0.9;
+    sick.eyes_move = false;
+    b.squint_eyes(sick);
+    b.one(sick, kMouth, ellipse(50, 67, 17, 13));
+    b.one(sick, kIn1, round_rect(50, 87, 23, 40, 9), 0xc6e04a);
+    b.one(sick, kIn2, ellipse(46, 84, 2.6, 5), 0x9fbf2c);
+    f.poses = {rest, dizzy, bleh, gulp, sick};
+    f.emitters = {{Sprite::Dot, cheek, 22, 6, -4, -22, 1900, 0, 8, -1}, {Sprite::Dot, cheek, 74, 6, 5, -22, 2300, 900, 10, -1},
+                  {Sprite::Drop, 0xc6e04a, 50, 100, 0, 16, 700, 0, 12, 4}};
+}
+
+void draw_fear(Builder& b, Face& f) {
+    f.rgb = 0xefc9bf;
+    f.glance = 3.5;
+    const uint32_t red = 0xe8475c;
+    Pose rest;
+    rest.shake = 0.8;
+    b.both(rest, kWhiteL, ellipse(31, 43, 8.6, 11), kWhite);
+    b.both(rest, kEyeL, ellipse(31, 43, 4.2, 6));
+    b.worried_brows(rest, 25);
+    b.blush(rest, 0xf0a0a0);
+    b.one(rest, kMouth, mouth(37, 63, 77, -14, -2));
+
+    Pose chatter = rest;
+    chatter.shake = 1.8;
+    b.teeth(chatter, 71, 46, 17);
+
+    Pose scream = rest;
+    scream.bounce = 4;
+    scream.talk = 0.12;
+    b.round_eyes(scream, 12, 3.4, 36);
+    b.worried_brows(scream, 17);
+    b.one(scream, kMouth, ellipse(50, 73, 11, 18));
+    b.one(scream, kIn1, ellipse(50, 83, 6.4, 5), kTongue);
+
+    Pose hide = rest;
+    hide.shake = 1.4;
+    hide.eyes_move = false;
+    hide.parts[kWhiteL].reset();
+    hide.parts[kWhiteR].reset();
+    b.squint_eyes(hide);
+    b.one(hide, kMouth, wave(33, 67, 71, 3, 2.0, 4.6));
+
+    Pose tiny = rest;
+    b.round_eyes(tiny, 13, 2.6, 41);
+    b.blush(tiny, red);
+    b.one(tiny, kMouth, ellipse(50, 72, 4, 4));
+    f.poses = {rest, chatter, scream, hide, tiny};
+    f.emitters = {{Sprite::Drop, kWhite, 14, 8, 0, 34, 1500, 0, 17, -1}, {Sprite::Drop, kWhite, 86, 6, 0, 36, 1700, 700, 19, -1},
+                  {Sprite::Drop, kWhite, 50, 4, 0, 14, 1900, 300, 14, -1}};
+}
+
+void draw_happiness(Builder& b, Face& f) {
+    f.rgb = 0xffc31a;
+    f.glance = 3.0;
+    Pose rest;
+    rest.bounce = 2.5;
+    rest.talk = 0.05;
+    b.happy_eyes(rest);
+    b.one(rest, kMouth, mouth(26, 74, 57, 0, 27));
+    b.one(rest, kIn1, mouth(37, 63, 77, -8, 5.5), kTongue);
+
+    Pose smile;
+    smile.tilt = 4;
+    smile.bounce = 1.5;
+    b.dots(smile);
+    b.blush(smile, 0xff9c5a);
+    b.one(smile, kMouth, curve({24, 59}, {50, 86}, {76, 59}, 5.6));
+
+    Pose love;
+    love.bounce = 4;
+    love.eyes_move = false;
+    b.both(love, kEyeL, heart(30, 40, 27), 0xee1d2e);
+    b.blush(love);
+    b.one(love, kMouth, mouth(33, 67, 63, 0, 19));
+
+    Pose wink;
+    wink.tilt = -6;
+    wink.eyes_move = false;
+    b.one(wink, kEyeL, ellipse(30, 40, 4.8, 7));
+    b.one(wink, kEyeR, mirrored(squint(30, 41, 9)));
+    b.one(wink, kMouth, mouth(33, 69, 62, 0, 12));
+    b.one(wink, kIn1, round_rect(54, 76, 16, 19, 7.9), kTongue);
+
+    Pose laugh;
+    laugh.bounce = 6;
+    laugh.talk = 0.25;
+    laugh.eyes_move = false;
+    b.squint_eyes(laugh);
+    b.one(laugh, kMouth, mouth(25, 75, 56, 0, 32));
+    b.one(laugh, kIn1, mouth(36, 64, 79, -9, 6.5), kTongue);
+
+    Pose grin;
+    grin.eyes_move = false;
+    b.happy_eyes(grin);
+    b.teeth(grin, 67, 56, 21);
+
+    Pose cool;
+    cool.tilt = 6;
+    cool.eyes_move = false;
+    b.shades(cool);
+    b.one(cool, kMouth, curve({34, 68}, {58, 80}, {71, 61}, 6));
+    f.poses = {rest, smile, love, wink, laugh, grin, cool};
+    f.emitters = {{Sprite::Heart, 0xee1d2e, 10, 18, -8, -30, 1100, 0, 15, 2}, {Sprite::Heart, 0xee1d2e, 90, 22, 8, -34, 1300, 500, 18, 2},
+                  {Sprite::Drop, 0x59b8ea, 16, 44, -16, 20, 800, 0, 14, 4}, {Sprite::Drop, 0x59b8ea, 84, 44, 16, 20, 800, 400, 14, 4}};
+}
+
+void draw_neutral(Builder& b, Face& f) {
+    f.rgb = 0x5590ad;
+    f.glance = 5.0;
+    Pose rest;
+    b.dots(rest, 5, 5);
+    b.one(rest, kMouth, line({31, 66}, {69, 66}, 4.4));
+
+    Pose smile = rest;
+    smile.tilt = 4;
+    b.one(smile, kMouth, curve({34, 63}, {50, 75}, {66, 63}, 4.8));
+
+    Pose sleep = rest;
+    sleep.tilt = 7;
+    sleep.talk = 0.12;
+    sleep.eyes_move = false;
+    b.shut_eyes(sleep);
+    b.one(sleep, kMouth, ellipse(50, 69, 8, 9.5));
+
+    Pose whistle = rest;
+    b.dots(whistle, 5, 5, 30, 36);
+    b.one(whistle, kMouth, ellipse(62, 67, 5, 5.5));
+
+    Pose brow = rest;
+    brow.tilt = -5;
+    b.both(brow, kBrowL, line({21, 28}, {39, 28}, 4.2));
+    b.one(brow, kBrowR, curve({60, 25}, {70, 14}, {80, 24}, 4.2));
+    b.one(brow, kMouth, line({40, 67}, {62, 64}, 4.6));
+
+    Pose stare = rest;
+    b.round_eyes(stare, 11.5, 4.8);
+    b.one(stare, kMouth, line({42, 68}, {58, 68}, 4.4));
+    f.poses = {rest, smile, sleep, whistle, brow, stare};
+    f.emitters = {{Sprite::Zed, kInk, 72, 26, 14, -30, 1500, 0, 14, 2}, {Sprite::Zed, kInk, 72, 26, 20, -26, 1500, 750, 10, 2}};
+}
+
+void draw_sadness(Builder& b, Face& f) {
+    f.rgb = 0x8accdc;
+    f.glance = 2.5;
+    Pose rest;
+    b.dots(rest, 4.8, 5.4, 31, 43);
+    b.worried_brows(rest, 27);
+    b.one(rest, kMouth, mouth(33, 67, 76, -16, -4));
+
+    Pose bawl = rest;
+    bawl.shake = 0.6;
+    bawl.talk = 0.15;
+    bawl.eyes_move = false;
+    b.shut_eyes(bawl, 38);
+    b.both(bawl, kBackL, polygon({{12, 98}, {24, 40}, {36, 40}, {34, 98}}), kWhite);
+    b.one(bawl, kMouth, mouth(37, 63, 80, -24, 5));
+    b.one(bawl, kIn1, mouth(43, 57, 82, -6, 2), kTongue);
+
+    Pose sob = rest;
+    sob.shake = 1.0;
+    sob.bounce = 2.5;
+    sob.talk = 0.2;
+    sob.eyes_move = false;
+    b.squint_eyes(sob);
+    b.one(sob, kMouth, mouth(35, 65, 78, -18, -1));
+
+    Pose pout = rest;
+    pout.tilt = -6;
+    b.one(pout, kMouth, wave(36, 64, 71, 2.6, 1.5, 4.8));
+
+    Pose puppy = rest;
+    b.both(puppy, kEyeL, ellipse(30, 44, 11, 12));
+    b.worried_brows(puppy, 23);
+    b.one(puppy, kIn1, ellipse(26.5, 39.5, 3.8, 3.8), kWhite);
+    b.one(puppy, kIn2, ellipse(66.5, 39.5, 3.8, 3.8), kWhite);
+    b.one(puppy, kIn3, ellipse(33.5, 49, 2, 2), kWhite);
+    b.one(puppy, kIn4, ellipse(73.5, 49, 2, 2), kWhite);
+    puppy.eyes_move = false;
+    b.one(puppy, kMouth, curve({42, 72}, {50, 65}, {58, 72}, 4.6));
+    f.poses = {rest, bawl, sob, pout, puppy};
+    f.emitters = {{Sprite::Drop, kWhite, 22, 52, -2, 50, 1500, 0, 18, -1}, {Sprite::Drop, kWhite, 78, 52, 2, 50, 1800, 800, 18, -1}};
+}
+
+void draw_surprise(Builder& b, Face& f) {
+    f.rgb = 0xf9d65c;
+    f.glance = 3.0;
+    Pose rest;
+    rest.talk = 0.05;
+    b.dots(rest, 5, 5, 30, 35);
+    b.both(rest, kBrowL, curve({20, 21}, {30, 12}, {40, 20}, 4));
+    b.one(rest, kMouth, ellipse(50, 67, 14, 16));
+
+    Pose stare = rest;
+    b.round_eyes(stare, 13, 5, 37);
+    b.one(stare, kMouth, line({39, 72}, {61, 72}, 4.6));
+
+    Pose gasp = rest;
+    gasp.bounce = 6;
+    b.round_eyes(gasp, 12, 3.6, 36);
+    b.both(gasp, kBrowL, curve({19, 16}, {30, 7}, {41, 15}, 4));
+    b.one(gasp, kMouth, ellipse(50, 72, 10, 19));
+    b.one(gasp, kIn1, ellipse(50, 84, 6, 4.6), kTongue);
+
+    Pose odd = rest; // one huge eye
+    odd.tilt = 7;
+    b.one(odd, kEyeL, ellipse(32, 34, 10, 10));
+    b.one(odd, kEyeR, ellipse(68, 34, 4.4, 4.4));
+    odd.parts[kBrowL].reset();
+    b.one(odd, kMouth, ellipse(52, 70, 8, 15));
+
+    Pose dizzy = rest;
+    dizzy.tilt = -8;
+    dizzy.eyes_move = false;
+    b.both(dizzy, kEyeL, cross(30, 37, 10, 5));
+    b.one(dizzy, kMouth, ellipse(50, 70, 9, 9));
+
+    Pose wow = rest;
+    wow.bounce = 4;
+    wow.talk = 0.1;
+    b.blush(wow, 0xf7a35c);
+    b.one(wow, kMouth, mouth(28, 72, 57, 0, 30));
+    b.one(wow, kIn1, mouth(38, 62, 79, -8, 6), kTongue);
+    f.poses = {rest, stare, gasp, odd, dizzy, wow};
+}
+
 Art build_art() {
     Art art;
     Builder b(art);
@@ -279,356 +629,15 @@ Art build_art() {
     b.add(drop(0, 0, 100));
     b.add({{-32, -40}, {32, -40}, {32, -26}, {-8, 26}, {32, 26}, {32, 40}, {-32, 40}, {-32, 26}, {8, -26}, {-32, -26}});
 
-    { // Anger
-        Face& f = art.faces[0];
-        f.rgb = 0xf46d2f;
-        f.glance = 2.0;
-        Pose rest;
-        rest.shake = 0.4;
-        b.dots(rest, 4.4, 6.0, 33, 43);
-        b.angry_brows(rest);
-        b.one(rest, kMouth, mouth(33, 67, 74, -15, -4));
-
-        Pose grit = rest;
-        grit.shake = 1.6;
-        b.teeth(grit, 68, 50, 19);
-
-        Pose yell = rest;
-        yell.shake = 1.2;
-        yell.bounce = 5;
-        yell.talk = 0.22;
-        b.angry_brows(yell, 23);
-        b.one(yell, kMouth, mouth(28, 72, 60, -8, 30));
-        b.one(yell, kIn1, mouth(38, 62, 80, -8, 6), kTongue);
-
-        Pose glare = rest;
-        glare.eyes_move = false;
-        glare.tilt = -5;
-        b.both(glare, kEyeL, line({26, 42}, {41, 44}, 5.5));
-        b.one(glare, kMouth, wave(32, 68, 71, 3, 2.0, 4.6));
-
-        Pose taped = rest;
-        taped.shake = 1.0;
-        b.one(taped, kMouth, cross(50, 70, 17, 10));
-
-        Pose boil = rest; // puffed up, about to burst
-        boil.shake = 2.2;
-        boil.eyes_move = false;
-        b.squint_eyes(boil);
-        b.angry_brows(boil, 22);
-        b.both(boil, kBackL, ellipse(20, 64, 14, 12), 0xdb3d1c);
-        b.one(boil, kMouth, wave(41, 59, 70, 2, 1.5, 4.6));
-        f.poses = {rest, grit, yell, glare, taped, boil};
-        f.emitters = {{Sprite::Dot, kWhite, 4, 22, -14, -26, 1300, 0, 13, 5}, {Sprite::Dot, kWhite, 96, 22, 14, -26, 1300, 500, 13, 5},
-                      {Sprite::Dot, kWhite, 4, 22, -14, -26, 1100, 600, 10, 2}, {Sprite::Dot, kWhite, 96, 22, 14, -26, 1100, 100, 10, 2}};
-    }
-    { // Contempt
-        Face& f = art.faces[1];
-        f.rgb = 0x9696a0;
-        f.glance = 2.5;
-        Pose rest;
-        b.one(rest, kEyeL, mouth(28, 40, 39.5, 0, 9));
-        b.one(rest, kEyeR, mouth(68, 80, 39.5, 0, 9));
-        b.both(rest, kBrowL, line({19, 38}, {42, 38}, 4.4));
-        b.one(rest, kMouth, curve({34, 68}, {56, 74}, {68, 60}, 5));
-
-        Pose shades = rest;
-        shades.eyes_move = false;
-        shades.tilt = 4;
-        b.shades(shades);
-        b.one(shades, kMouth, curve({36, 70}, {60, 76}, {72, 60}, 6.5));
-
-        Pose roll = rest;
-        roll.tilt = -4;
-        roll.eyes_move = false;
-        b.round_eyes(roll, 11, 4.6);
-        b.one(roll, kEyeL, ellipse(33, 31, 4.6, 4.6));
-        b.one(roll, kEyeR, ellipse(73, 31, 4.6, 4.6));
-        b.both(roll, kBrowL, curve({19, 26}, {30, 17}, {41, 24}, 4));
-        b.one(roll, kMouth, line({36, 70}, {64, 70}, 5));
-
-        Pose brow = rest;
-        brow.tilt = 6;
-        b.one(brow, kBrowR, curve({60, 26}, {71, 15}, {82, 27}, 4.6));
-        b.one(brow, kEyeR, ellipse(74, 40, 4.6, 6));
-        b.one(brow, kMouth, curve({36, 71}, {50, 71}, {64, 64}, 5));
-
-        Pose blank = rest; // "= ="
-        blank.eyes_move = false;
-        b.both(blank, kEyeL, line({19, 45}, {42, 45}, 3.6));
-        b.both(blank, kBrowL, line({19, 37}, {42, 37}, 3.6));
-        b.one(blank, kMouth, line({42, 68}, {58, 68}, 4.6));
-        b.one(blank, kOver1, drop(86, 24, 26), kWhite);
-
-        Pose sigh = rest;
-        sigh.bounce = 0;
-        sigh.eyes_move = false;
-        b.shut_eyes(sigh);
-        b.one(sigh, kMouth, mouth(43, 57, 70, -5, 5));
-        f.poses = {rest, shades, roll, brow, blank, sigh};
-        f.emitters = {{Sprite::Dot, kWhite, 58, 74, 34, 6, 1200, 0, 12, 5}};
-    }
-    { // Disgust
-        Face& f = art.faces[2];
-        f.rgb = 0x86b34c;
-        f.glance = 2.0;
-        const uint32_t cheek = 0x6b9638;
-        Pose rest;
-        b.dots(rest, 4.4, 4.2, 32, 43);
-        b.both(rest, kBrowL, curve({19, 34}, {31, 32}, {42, 38}, 4.6));
-        b.blush(rest, cheek);
-        b.one(rest, kMouth, wave(28, 72, 70, 3.6, 2.0, 4.8));
-
-        Pose dizzy = rest;
-        dizzy.tilt = 7;
-        dizzy.eyes_move = false;
-        b.both(dizzy, kEyeL, cross(30, 40, 10, 5));
-        dizzy.parts[kBrowL].reset();
-        dizzy.parts[kBrowR].reset();
-        b.one(dizzy, kMouth, wave(24, 76, 70, 4, 2.5, 4.8));
-
-        Pose bleh = rest;
-        bleh.shake = 0.8;
-        bleh.eyes_move = false;
-        b.squint_eyes(bleh);
-        b.worried_brows(bleh, 25);
-        b.one(bleh, kMouth, mouth(31, 69, 60, 0, 17));
-        b.one(bleh, kIn1, round_rect(50, 76, 19, 26, 9.4), kTongue);
-        b.one(bleh, kIn2, line({50, 66}, {50.01, 79}, 2), 0xc93f5e);
-
-        Pose gulp = rest;
-        gulp.shake = 0.7;
-        b.both(gulp, kBackL, ellipse(21, 66, 15, 13), cheek);
-        b.round_eyes(gulp, 10, 3.6);
-        b.worried_brows(gulp, 20);
-        b.one(gulp, kMouth, wave(40, 60, 70, 2, 1.5, 4.6));
-
-        Pose sick = rest;
-        sick.shake = 0.9;
-        sick.eyes_move = false;
-        b.squint_eyes(sick);
-        b.one(sick, kMouth, ellipse(50, 67, 17, 13));
-        b.one(sick, kIn1, round_rect(50, 87, 23, 40, 9), 0xc6e04a);
-        b.one(sick, kIn2, ellipse(46, 84, 2.6, 5), 0x9fbf2c);
-        f.poses = {rest, dizzy, bleh, gulp, sick};
-        f.emitters = {{Sprite::Dot, cheek, 22, 6, -4, -22, 1900, 0, 8, -1}, {Sprite::Dot, cheek, 74, 6, 5, -22, 2300, 900, 10, -1},
-                      {Sprite::Drop, 0xc6e04a, 50, 100, 0, 16, 700, 0, 12, 4}};
-    }
-    { // Fear
-        Face& f = art.faces[3];
-        f.rgb = 0xefc9bf;
-        f.glance = 3.5;
-        const uint32_t red = 0xe8475c;
-        Pose rest;
-        rest.shake = 0.8;
-        b.both(rest, kWhiteL, ellipse(31, 43, 8.6, 11), kWhite);
-        b.both(rest, kEyeL, ellipse(31, 43, 4.2, 6));
-        b.worried_brows(rest, 25);
-        b.blush(rest, 0xf0a0a0);
-        b.one(rest, kMouth, mouth(37, 63, 77, -14, -2));
-
-        Pose chatter = rest;
-        chatter.shake = 1.8;
-        b.teeth(chatter, 71, 46, 17);
-
-        Pose scream = rest;
-        scream.bounce = 4;
-        scream.talk = 0.12;
-        b.round_eyes(scream, 12, 3.4, 36);
-        b.worried_brows(scream, 17);
-        b.one(scream, kMouth, ellipse(50, 73, 11, 18));
-        b.one(scream, kIn1, ellipse(50, 83, 6.4, 5), kTongue);
-
-        Pose hide = rest;
-        hide.shake = 1.4;
-        hide.eyes_move = false;
-        hide.parts[kWhiteL].reset();
-        hide.parts[kWhiteR].reset();
-        b.squint_eyes(hide);
-        b.one(hide, kMouth, wave(33, 67, 71, 3, 2.0, 4.6));
-
-        Pose tiny = rest;
-        b.round_eyes(tiny, 13, 2.6, 41);
-        b.blush(tiny, red);
-        b.one(tiny, kMouth, ellipse(50, 72, 4, 4));
-        f.poses = {rest, chatter, scream, hide, tiny};
-        f.emitters = {{Sprite::Drop, kWhite, 14, 8, 0, 34, 1500, 0, 17, -1}, {Sprite::Drop, kWhite, 86, 6, 0, 36, 1700, 700, 19, -1},
-                      {Sprite::Drop, kWhite, 50, 4, 0, 14, 1900, 300, 14, -1}};
-    }
-    { // Happiness
-        Face& f = art.faces[4];
-        f.rgb = 0xffc31a;
-        f.glance = 3.0;
-        Pose rest;
-        rest.bounce = 2.5;
-        rest.talk = 0.05;
-        b.happy_eyes(rest);
-        b.one(rest, kMouth, mouth(26, 74, 57, 0, 27));
-        b.one(rest, kIn1, mouth(37, 63, 77, -8, 5.5), kTongue);
-
-        Pose smile;
-        smile.tilt = 4;
-        smile.bounce = 1.5;
-        b.dots(smile);
-        b.blush(smile, 0xff9c5a);
-        b.one(smile, kMouth, curve({24, 59}, {50, 86}, {76, 59}, 5.6));
-
-        Pose love;
-        love.bounce = 4;
-        love.eyes_move = false;
-        b.both(love, kEyeL, heart(30, 40, 27), 0xee1d2e);
-        b.blush(love);
-        b.one(love, kMouth, mouth(33, 67, 63, 0, 19));
-
-        Pose wink;
-        wink.tilt = -6;
-        wink.eyes_move = false;
-        b.one(wink, kEyeL, ellipse(30, 40, 4.8, 7));
-        b.one(wink, kEyeR, mirrored(squint(30, 41, 9)));
-        b.one(wink, kMouth, mouth(33, 69, 62, 0, 12));
-        b.one(wink, kIn1, round_rect(54, 76, 16, 19, 7.9), kTongue);
-
-        Pose laugh;
-        laugh.bounce = 6;
-        laugh.talk = 0.25;
-        laugh.eyes_move = false;
-        b.squint_eyes(laugh);
-        b.one(laugh, kMouth, mouth(25, 75, 56, 0, 32));
-        b.one(laugh, kIn1, mouth(36, 64, 79, -9, 6.5), kTongue);
-
-        Pose grin;
-        grin.eyes_move = false;
-        b.happy_eyes(grin);
-        b.teeth(grin, 67, 56, 21);
-
-        Pose cool;
-        cool.tilt = 6;
-        cool.eyes_move = false;
-        b.shades(cool);
-        b.one(cool, kMouth, curve({34, 68}, {58, 80}, {71, 61}, 6));
-        f.poses = {rest, smile, love, wink, laugh, grin, cool};
-        f.emitters = {{Sprite::Heart, 0xee1d2e, 10, 18, -8, -30, 1100, 0, 15, 2}, {Sprite::Heart, 0xee1d2e, 90, 22, 8, -34, 1300, 500, 18, 2},
-                      {Sprite::Drop, 0x59b8ea, 16, 44, -16, 20, 800, 0, 14, 4}, {Sprite::Drop, 0x59b8ea, 84, 44, 16, 20, 800, 400, 14, 4}};
-    }
-    { // Neutral
-        Face& f = art.faces[5];
-        f.rgb = 0x5590ad;
-        f.glance = 5.0;
-        Pose rest;
-        b.dots(rest, 5, 5);
-        b.one(rest, kMouth, line({31, 66}, {69, 66}, 4.4));
-
-        Pose smile = rest;
-        smile.tilt = 4;
-        b.one(smile, kMouth, curve({34, 63}, {50, 75}, {66, 63}, 4.8));
-
-        Pose sleep = rest;
-        sleep.tilt = 7;
-        sleep.talk = 0.12;
-        sleep.eyes_move = false;
-        b.shut_eyes(sleep);
-        b.one(sleep, kMouth, ellipse(50, 69, 8, 9.5));
-
-        Pose whistle = rest;
-        b.dots(whistle, 5, 5, 30, 36);
-        b.one(whistle, kMouth, ellipse(62, 67, 5, 5.5));
-
-        Pose brow = rest;
-        brow.tilt = -5;
-        b.both(brow, kBrowL, line({21, 28}, {39, 28}, 4.2));
-        b.one(brow, kBrowR, curve({60, 25}, {70, 14}, {80, 24}, 4.2));
-        b.one(brow, kMouth, line({40, 67}, {62, 64}, 4.6));
-
-        Pose stare = rest;
-        b.round_eyes(stare, 11.5, 4.8);
-        b.one(stare, kMouth, line({42, 68}, {58, 68}, 4.4));
-        f.poses = {rest, smile, sleep, whistle, brow, stare};
-        f.emitters = {{Sprite::Zed, kInk, 72, 26, 14, -30, 1500, 0, 14, 2}, {Sprite::Zed, kInk, 72, 26, 20, -26, 1500, 750, 10, 2}};
-    }
-    { // Sadness
-        Face& f = art.faces[6];
-        f.rgb = 0x8accdc;
-        f.glance = 2.5;
-        Pose rest;
-        b.dots(rest, 4.8, 5.4, 31, 43);
-        b.worried_brows(rest, 27);
-        b.one(rest, kMouth, mouth(33, 67, 76, -16, -4));
-
-        Pose bawl = rest;
-        bawl.shake = 0.6;
-        bawl.talk = 0.15;
-        bawl.eyes_move = false;
-        b.shut_eyes(bawl, 38);
-        b.both(bawl, kBackL, polygon({{12, 98}, {24, 40}, {36, 40}, {34, 98}}), kWhite);
-        b.one(bawl, kMouth, mouth(37, 63, 80, -24, 5));
-        b.one(bawl, kIn1, mouth(43, 57, 82, -6, 2), kTongue);
-
-        Pose sob = rest;
-        sob.shake = 1.0;
-        sob.bounce = 2.5;
-        sob.talk = 0.2;
-        sob.eyes_move = false;
-        b.squint_eyes(sob);
-        b.one(sob, kMouth, mouth(35, 65, 78, -18, -1));
-
-        Pose pout = rest;
-        pout.tilt = -6;
-        b.one(pout, kMouth, wave(36, 64, 71, 2.6, 1.5, 4.8));
-
-        Pose puppy = rest;
-        b.both(puppy, kEyeL, ellipse(30, 44, 11, 12));
-        b.worried_brows(puppy, 23);
-        b.one(puppy, kIn1, ellipse(26.5, 39.5, 3.8, 3.8), kWhite);
-        b.one(puppy, kIn2, ellipse(66.5, 39.5, 3.8, 3.8), kWhite);
-        b.one(puppy, kIn3, ellipse(33.5, 49, 2, 2), kWhite);
-        b.one(puppy, kIn4, ellipse(73.5, 49, 2, 2), kWhite);
-        puppy.eyes_move = false;
-        b.one(puppy, kMouth, curve({42, 72}, {50, 65}, {58, 72}, 4.6));
-        f.poses = {rest, bawl, sob, pout, puppy};
-        f.emitters = {{Sprite::Drop, kWhite, 22, 52, -2, 50, 1500, 0, 18, -1}, {Sprite::Drop, kWhite, 78, 52, 2, 50, 1800, 800, 18, -1}};
-    }
-    { // Surprise
-        Face& f = art.faces[7];
-        f.rgb = 0xf9d65c;
-        f.glance = 3.0;
-        Pose rest;
-        rest.talk = 0.05;
-        b.dots(rest, 5, 5, 30, 35);
-        b.both(rest, kBrowL, curve({20, 21}, {30, 12}, {40, 20}, 4));
-        b.one(rest, kMouth, ellipse(50, 67, 14, 16));
-
-        Pose stare = rest;
-        b.round_eyes(stare, 13, 5, 37);
-        b.one(stare, kMouth, line({39, 72}, {61, 72}, 4.6));
-
-        Pose gasp = rest;
-        gasp.bounce = 6;
-        b.round_eyes(gasp, 12, 3.6, 36);
-        b.both(gasp, kBrowL, curve({19, 16}, {30, 7}, {41, 15}, 4));
-        b.one(gasp, kMouth, ellipse(50, 72, 10, 19));
-        b.one(gasp, kIn1, ellipse(50, 84, 6, 4.6), kTongue);
-
-        Pose odd = rest; // one huge eye
-        odd.tilt = 7;
-        b.one(odd, kEyeL, ellipse(32, 34, 10, 10));
-        b.one(odd, kEyeR, ellipse(68, 34, 4.4, 4.4));
-        odd.parts[kBrowL].reset();
-        b.one(odd, kMouth, ellipse(52, 70, 8, 15));
-
-        Pose dizzy = rest;
-        dizzy.tilt = -8;
-        dizzy.eyes_move = false;
-        b.both(dizzy, kEyeL, cross(30, 37, 10, 5));
-        b.one(dizzy, kMouth, ellipse(50, 70, 9, 9));
-
-        Pose wow = rest;
-        wow.bounce = 4;
-        wow.talk = 0.1;
-        b.blush(wow, 0xf7a35c);
-        b.one(wow, kMouth, mouth(28, 72, 57, 0, 30));
-        b.one(wow, kIn1, mouth(38, 62, 79, -8, 6), kTongue);
-        f.poses = {rest, stare, gasp, odd, dizzy, wow};
-    }
+    // Drawing order decides the number of each outline, and those numbers are sent to the browser.
+    draw_anger(b, art.faces[0]);
+    draw_contempt(b, art.faces[1]);
+    draw_disgust(b, art.faces[2]);
+    draw_fear(b, art.faces[3]);
+    draw_happiness(b, art.faces[4]);
+    draw_neutral(b, art.faces[5]);
+    draw_sadness(b, art.faces[6]);
+    draw_surprise(b, art.faces[7]);
     return art;
 }
 
