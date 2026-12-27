@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iostream>
 #include <netinet/in.h>
+#include <sstream>
 #include <thread>
 
 namespace ofe {
@@ -578,7 +579,8 @@ void print_cli_help(const char* argv0) {
               << "      --fps <n>                 Capture FPS (default: 30)\n"
               << "      --face-model <name>       Face detector: scrfd_10g_kps (default, best accuracy & 5-pt landmarks),\n"
               << "                                scrfd_2.5g_kps (fast), or retinaface_320 (ultra-light)\n"
-              << "      --face-size <px>          SCRFD detector input long-edge size (default: 480; 640 for distant faces)\n"
+              << "      --face-size <px>          SCRFD detector input long-edge size, 256..960 in steps of 32\n"
+              << "                                (default: 480; 640 for distant faces)\n"
               << "      --face-conf <0..1>        Face detector confidence threshold (default: 0.45)\n"
               << "      --image <file.jpg>        Print the detections in one JPEG image and exit; there is no video, so\n"
               << "                                options that change the picture have no effect\n\n"
@@ -595,7 +597,7 @@ void print_cli_help(const char* argv0) {
               << "      --frame-headroom <0.18..0.65> Vertical face anchor from top (default: 0.42)\n"
               << "      --frame-min-zoom <1..6>   Minimum digital zoom (default: 1.0)\n"
               << "      --frame-max-zoom <1..6>   Maximum digital zoom (default: 2.4)\n"
-              << "      --frame-smooth <sec>      Gimbal spring pan time constant in seconds (default: 0.45)\n"
+              << "      --frame-smooth <sec>      Gimbal spring pan time constant in seconds, 0.05..3 (default: 0.45)\n"
               << "      --frame-deadzone <0..0.35> Soft anti-jitter deadzone radius (default: 0.045)\n"
               << "      --frame-lost-ms <ms>      Hold crop after face disappears before zooming out (default: 2000)\n"
               << "      --jpeg-quality <30..98>   MJPEG stream compression quality (default: 85)\n\n"
@@ -608,15 +610,15 @@ void print_cli_help(const char* argv0) {
               << "Emotion Overlay (/emotion and /):\n"
               << "  -m, --model <name>            Emotion model: enet_b0_8_best_vgaf (default, best accuracy)\n"
               << "                                or mbf_va_mtl (fastest + Valence/Arousal)\n"
-              << "  -t, --threshold <0..1>        Probability threshold to trigger emoji (default: 0.65)\n"
-              << "      --hysteresis <0..1>       Release hysteresis below threshold (default: 0.10)\n"
+              << "  -t, --threshold <0..1>        Probability threshold to trigger emoji, used within 0.01..0.99 (default: 0.65)\n"
+              << "      --hysteresis <0..1>       Release hysteresis below threshold, at most 0.9 x threshold (default: 0.10)\n"
               << "      --hold-ms <ms>            Minimum emoji display duration (default: 1500)\n"
               << "      --smooth <0..0.95>        EMA probability smoothing (default: 0.45)\n"
               << "      --emotions <csv>          Comma-separated trigger emotions (default: all non-Neutral)\n"
               << "                                Names: Anger,Contempt,Disgust,Fear,Happiness,Neutral,Sadness,Surprise,all\n"
               << "      --include-neutral         Also allow Neutral to trigger an emoji\n"
               << "      --calibrate               Calibrate resting neutral face at startup (fixes high-camera Anger bias)\n"
-              << "      --calibrate-ms <ms>       Neutral calibration duration in ms (default: 2500)\n"
+              << "      --calibrate-ms <ms>       Neutral calibration duration in ms, 200..60000 (default: 2500)\n"
               << "      --neutral-bias <f>        Neutral logit prior after calibration (default: 2.5)\n"
               << "      --out-svg <path>          Optional atomic SVG file output (for OBS Image Source)\n\n"
               << "Server & Runtime:\n"
@@ -692,6 +694,26 @@ bool parse_cli_args(int argc, char** argv, AppConfig& cfg, std::string& err) {
     }
 
     return validate_app_config(cfg, err);
+}
+
+std::vector<std::string> apply_effective_limits(AppConfig& cfg) {
+    std::vector<std::string> notes;
+    const auto limit = [&](const char* flag, auto& value, auto lo, auto hi) {
+        const auto used = std::clamp(value, lo, hi);
+        if (used == value) return;
+        std::ostringstream os;
+        os << flag << " " << value << " is outside " << lo << ".." << hi << "; using " << used;
+        notes.push_back(os.str());
+        value = used;
+    };
+    if (cfg.face_model_kind != FaceModelKind::RetinaFace320) { // which has a fixed size
+        limit("--face-size", cfg.face_input_size, kMinFaceInputSize, kMaxFaceInputSize);
+    }
+    limit("--frame-smooth", cfg.framing.smooth_tau_sec, AutoFrameConfig::kMinSmoothTauSec, 3.0f);
+    limit("--calibrate-ms", cfg.calibrate_ms, NeutralCalibrator::kMinDurationMs, int64_t{60000});
+    limit("--threshold", cfg.trigger.threshold, TriggerConfig::kMinThreshold, TriggerConfig::kMaxThreshold);
+    limit("--hysteresis", cfg.trigger.hysteresis, 0.0f, cfg.trigger.threshold * TriggerConfig::kMaxHysteresisShare);
+    return notes;
 }
 
 bool validate_app_config(AppConfig& cfg, std::string& err) {

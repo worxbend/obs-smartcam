@@ -240,7 +240,7 @@ Integrate with **Stream Deck**, OBS scripts, or shell hotkeys:
 | `-d, --device <idx\|/dev/...>` | interactive | Camera index (`0`) or device path (`/dev/video0`) |
 | `--width` / `--height` / `--fps` | `1280` / `720` / `30` | V4L2 capture resolution and frame rate |
 | `--face-model <name>` | `scrfd_10g_kps` | `scrfd_10g_kps` (best accuracy & 5-pt landmarks), `scrfd_2.5g_kps` (fast), or `retinaface_320` |
-| `--face-size <px>` | `480` | SCRFD input long-edge size (`640` for distant faces) |
+| `--face-size <px>` | `480` | SCRFD input long-edge size, `256`..`960` in steps of 32 (`640` for distant faces) |
 | `--face-conf <0..1>` | `0.45` | Face detector confidence threshold |
 | `--image <file.jpg>` | — | Print the detections in one JPEG image and exit. There is no video, so options that change the picture have no effect |
 | `--replay <file.mjpeg>` | — | For developers: play an MJPEG file in a loop at `--fps` instead of a camera. Its picture size is used as is |
@@ -257,7 +257,7 @@ Integrate with **Stream Deck**, OBS scripts, or shell hotkeys:
 | `--frame-fill <0.12..0.85>` | `0.34` | Desired face height fraction in framed output |
 | `--frame-headroom <0.18..0.65>` | `0.42` | Vertical face anchor from top of crop |
 | `--frame-min-zoom` / `--frame-max-zoom` | `1.0` / `2.4` | Digital zoom bounds relative to full fitted crop |
-| `--frame-smooth <sec>` | `0.45` | Critically-damped gimbal spring pan time constant (`2.2×` for zoom) |
+| `--frame-smooth <sec>` | `0.45` | Critically-damped gimbal spring pan time constant, `0.05`..`3` (`2.2×` for zoom) |
 | `--frame-deadzone <0..0.35>` | `0.045` | Soft anti-jitter deadzone radius |
 | `--frame-lost-ms <ms>` | `2000` | Hold last crop after face disappears before smoothly zooming out |
 | `--jpeg-quality <30..98>` | `85` | MJPEG stream compression quality |
@@ -285,13 +285,13 @@ If background removal fails while running, only the new background is shown, nev
 | Flag | Default | Description |
 |---|---|---|
 | `-m, --model <name>` | `enet_b0_8_best_vgaf` | `enet_b0_8_best_vgaf` (best accuracy) or `mbf_va_mtl` (fastest + Valence/Arousal) |
-| `-t, --threshold <0..1>` | `0.65` | Confidence threshold to show emoji |
-| `--hysteresis <0..1>` | `0.10` | Release hysteresis below threshold to prevent flicker |
+| `-t, --threshold <0..1>` | `0.65` | Confidence threshold to show emoji, used within `0.01`..`0.99` |
+| `--hysteresis <0..1>` | `0.10` | Release hysteresis below threshold to prevent flicker, at most `0.9` × threshold |
 | `--hold-ms <ms>` | `1500` | Minimum emoji display duration |
 | `--smooth <0..0.95>` | `0.45` | EMA probability smoothing factor |
 | `--emotions <csv>` | non-Neutral | Subset (`Anger,Contempt,Disgust,Fear,Happiness,Neutral,Sadness,Surprise,all`) |
 | `--include-neutral` | off | Also allow `Neutral` to trigger an emoji |
-| `--calibrate` / `--calibrate-ms` | off / `2500` | Record resting neutral face at startup and subtract baseline logit bias |
+| `--calibrate` / `--calibrate-ms` | off / `2500` | Record resting neutral face at startup (for `200`..`60000` ms) and subtract baseline logit bias |
 | `--neutral-bias <f>` | `2.5` | Neutral logit prior after calibration |
 | `--out-svg <path>` | — | Optional atomic SVG file output for OBS Image Source |
 

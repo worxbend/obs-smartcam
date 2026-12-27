@@ -10,6 +10,10 @@
 namespace ofe {
 
 struct TriggerConfig {
+    static constexpr float kMinThreshold = 0.01f;
+    static constexpr float kMaxThreshold = 0.99f; // the model hardly ever reports a full 1
+    static constexpr float kMaxHysteresisShare = 0.9f; // of the threshold
+
     float threshold = 0.65f;
     float hysteresis = 0.10f;
     float smooth_alpha = 0.45f; // 0 = no smoothing, 0.8 = heavy smoothing
@@ -45,6 +49,8 @@ struct EmotionState {
 
 class NeutralCalibrator {
 public:
+    static constexpr int64_t kMinDurationMs = 200;
+
     explicit NeutralCalibrator(int64_t duration_ms = 2500, float neutral_bias = 2.5f);
 
     void start(int64_t now_ms);

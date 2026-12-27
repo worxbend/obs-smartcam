@@ -473,6 +473,10 @@ int main(int argc, char** argv) {
             return 0;
         }
 
+        for (const std::string& note : ofe::apply_effective_limits(cfg)) {
+            std::cerr << "Note: " << note << "\n";
+        }
+
         ofe::install_signal_handlers();
 
         // Validate input (--image or live camera device) before loading neural network models.

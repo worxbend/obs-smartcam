@@ -245,8 +245,8 @@ FaceDetector::~FaceDetector() = default;
 
 void FaceDetector::prepare_metadata(FaceModelKind kind, int target_size) {
     kind_ = kind;
-    const int clamped_target = std::clamp(target_size, 256, 960);
-    scrfd_target_size_ = std::clamp(((clamped_target + 16) / 32) * 32, 256, 960);
+    const int clamped_target = std::clamp(target_size, kMinFaceInputSize, kMaxFaceInputSize);
+    scrfd_target_size_ = std::clamp(((clamped_target + 16) / 32) * 32, kMinFaceInputSize, kMaxFaceInputSize);
     switch (kind_) {
         case FaceModelKind::Scrfd10gKps:
             model_name_ = "scrfd_10g_kps";

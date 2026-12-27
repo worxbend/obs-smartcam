@@ -1258,7 +1258,7 @@ int main(int argc, char** argv) {
             std::vector<std::string> sig_args = {
                 "--cpu",
                 "--threads", "1",
-                "--face-size", "1280",
+                "--face-size", "960",
                 "--image", test_jpg.string(),
             };
             if (!has_embedded_models) {
@@ -1410,6 +1410,9 @@ int main(int argc, char** argv) {
                 "--image", valid_jpg.string(),
             }, RunBinaryOptions{.cwd = isolated_cwd});
             CHECK(r_emb.exit_code == 0);
+            CHECK(r_emb.err == "Note: --frame-smooth 0 is outside 0.05..3; using 0.05\n"
+                               "Note: --calibrate-ms 10 is outside 200..60000; using 200\n"
+                               "Note: --hysteresis 0.5 is outside 0..0.18; using 0.18\n");
             CHECK(r_emb.out.find("Loaded models :") != std::string::npos);
             CHECK(r_emb.out.find("No face detected in ") != std::string::npos);
             CHECK(r_emb.out.find("Hands detected:") != std::string::npos);

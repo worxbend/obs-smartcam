@@ -26,6 +26,10 @@ enum class FaceModelKind {
     RetinaFace320,  // Ultra-lightweight legacy fallback (320px, 834 KB)
 };
 
+// Long edge of the SCRFD input, in pixels; RetinaFace320 has a fixed size.
+inline constexpr int kMinFaceInputSize = 256;
+inline constexpr int kMaxFaceInputSize = 960;
+
 constexpr int kNumEmotions = 8;
 inline constexpr int kNeutralEmotionIndex = 5; // in the two lists below
 

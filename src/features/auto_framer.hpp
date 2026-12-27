@@ -10,6 +10,8 @@
 namespace ofe {
 
 struct AutoFrameConfig {
+    static constexpr float kMinSmoothTauSec = 0.05f; // the spring divides by it
+
     bool enabled = true;           // true = dynamic face-tracking crop/zoom; false = full aspect-fitted crop
     float target_aspect = 0.0f;    // <= 0 means match source camera aspect ratio
     float face_fill = 0.34f;       // desired face height fraction of framed output (0.12..0.85)

@@ -21,8 +21,8 @@ void set_emotion(EmotionState& state, int index, float confidence) {
 } // namespace
 
 EmotionTrigger::EmotionTrigger(const TriggerConfig& cfg) : cfg_(cfg) {
-    cfg_.threshold = clamp_finite(cfg_.threshold, 0.01f, 0.99f, 0.65f);
-    cfg_.hysteresis = clamp_finite(cfg_.hysteresis, 0.0f, cfg_.threshold * 0.9f, 0.10f);
+    cfg_.threshold = clamp_finite(cfg_.threshold, TriggerConfig::kMinThreshold, TriggerConfig::kMaxThreshold, 0.65f);
+    cfg_.hysteresis = clamp_finite(cfg_.hysteresis, 0.0f, cfg_.threshold * TriggerConfig::kMaxHysteresisShare, 0.10f);
     cfg_.smooth_alpha = clamp_finite(cfg_.smooth_alpha, 0.0f, 0.95f, 0.45f);
     cfg_.hold_ms = std::clamp<int64_t>(cfg_.hold_ms, 0, 600000);
 }
@@ -145,7 +145,7 @@ void EmotionTrigger::clear_active() {
 }
 
 NeutralCalibrator::NeutralCalibrator(int64_t duration_ms, float neutral_bias)
-    : duration_ms_(std::clamp<int64_t>(duration_ms, 200, 60000)),
+    : duration_ms_(std::clamp<int64_t>(duration_ms, kMinDurationMs, 60000)),
       neutral_bias_(clamp_finite(neutral_bias, 0.0f, 6.0f, 2.5f)) {}
 
 void NeutralCalibrator::start(int64_t now_ms) {

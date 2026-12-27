@@ -225,7 +225,7 @@ AutoFramer::AutoFramer(const AutoFrameConfig& cfg) : cfg_(cfg) {
     cfg_.headroom = clamp_finite(cfg_.headroom, 0.18f, 0.65f, 0.42f);
     cfg_.min_zoom = clamp_finite(cfg_.min_zoom, 1.0f, 6.0f, 1.0f);
     cfg_.max_zoom = clamp_finite(cfg_.max_zoom, cfg_.min_zoom, 6.0f, std::max(cfg_.min_zoom, 2.4f));
-    cfg_.smooth_tau_sec = clamp_finite(cfg_.smooth_tau_sec, 0.05f, 3.0f, 0.45f);
+    cfg_.smooth_tau_sec = clamp_finite(cfg_.smooth_tau_sec, AutoFrameConfig::kMinSmoothTauSec, 3.0f, 0.45f);
     cfg_.deadzone = clamp_finite(cfg_.deadzone, 0.0f, 0.35f, 0.045f);
     cfg_.lost_hold_ms = std::clamp<int64_t>(cfg_.lost_hold_ms, 0, 600000);
 }

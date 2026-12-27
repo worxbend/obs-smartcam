@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ofe {
 
@@ -86,6 +87,9 @@ bool validate_app_config(AppConfig& cfg, std::string& err);
 
 // Parse CLI arguments into AppConfig. Returns false and populates err on invalid flags.
 bool parse_cli_args(int argc, char** argv, AppConfig& cfg, std::string& err);
+
+// Move accepted values that the modules cannot use to the nearest usable ones. Returns a message for each.
+std::vector<std::string> apply_effective_limits(AppConfig& cfg);
 
 // Print formatted CLI usage/help text.
 void print_cli_help(const char* argv0);

@@ -35,10 +35,46 @@ bool parse_args(std::initializer_list<const char*> args, ofe::AppConfig& out, st
     return ofe::parse_cli_args(static_cast<int>(argv.size()), argv.data(), out, err);
 }
 
+// Accepted values that the modules cannot use are changed with a note, one each; usable ones are not.
+void test_effective_limits() {
+    using namespace ofe;
+    const auto notes_for = [](std::initializer_list<const char*> args, AppConfig& cfg) {
+        std::string err;
+        cfg = AppConfig{};
+        CHECK(parse_args(args, cfg, err));
+        const std::vector<std::string> notes = apply_effective_limits(cfg);
+        CHECK(apply_effective_limits(cfg).empty());
+        return notes;
+    };
+    AppConfig cfg;
+    CHECK(notes_for({}, cfg).empty());
+    CHECK(cfg.face_input_size == 480 && cfg.calibrate_ms == 2500);
+
+    CHECK(notes_for({"--face-size", "1280"}, cfg) ==
+          std::vector<std::string>{"--face-size 1280 is outside 256..960; using 960"});
+    CHECK(cfg.face_input_size == 960);
+    CHECK(notes_for({"--face-size", "64"}, cfg).size() == 1 && cfg.face_input_size == 256);
+    CHECK(notes_for({"--face-size", "4096", "--face-model", "retinaface_320"}, cfg).empty());
+
+    CHECK(notes_for({"--frame-smooth", "0"}, cfg).size() == 1 && cfg.framing.smooth_tau_sec == 0.05f);
+    CHECK(notes_for({"--calibrate-ms", "0"}, cfg).size() == 1 && cfg.calibrate_ms == 200);
+    CHECK(notes_for({"--threshold", "1"}, cfg).size() == 1 && cfg.trigger.threshold == 0.99f);
+    CHECK(notes_for({"--threshold", "0", "--hysteresis", "0"}, cfg).size() == 1 && cfg.trigger.threshold == 0.01f);
+    CHECK(notes_for({"--threshold", "0.5", "--hysteresis", "1"}, cfg) ==
+          std::vector<std::string>{"--hysteresis 1 is outside 0..0.45; using 0.45"});
+
+    // The limits themselves and the upper ends are used as given.
+    CHECK(notes_for({"--face-size", "256", "--frame-smooth", "0.05", "--calibrate-ms", "200",
+                     "--threshold", "0.01", "--hysteresis", "0"}, cfg).empty());
+    CHECK(notes_for({"--face-size", "960", "--frame-smooth", "3", "--calibrate-ms", "60000",
+                     "--threshold", "0.99", "--hysteresis", "0.8"}, cfg).empty());
+}
+
 } // namespace
 
 int main() {
     using namespace ofe;
+    test_effective_limits();
 
     // 1. Defaults & immediate action flags / aliases (-h/--help, -v/--version, -l/--list-devices)
     {
