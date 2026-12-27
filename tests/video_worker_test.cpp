@@ -3,6 +3,7 @@
 #include "server/obs_server.hpp"
 #include "shared_frame.hpp"
 #include "test_http_helpers.hpp"
+#include "wait_for.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -25,6 +26,35 @@ int start_camera_server(ObsServer& server) {
     return start_test_server(server, scfg);
 }
 
+// Waits for any picture
+bool snapshot_arrives(int port) {
+    return wait_for([&] {
+        const std::string resp = http_request(port, "GET", "/snapshot.jpg");
+        return resp.find("200 OK") != std::string::npos && resp.find("Content-Type: image/jpeg") != std::string::npos;
+    });
+}
+
+bool is_red(const uint8_t* px) { return px[0] > 180 && px[2] < 80; }
+bool is_blue(const uint8_t* px) { return px[2] > 180 && px[0] < 80; }
+
+// Waits for a picture whose pixels near the left and right edge, at half height, please `match`.
+// Older frames may come first.
+template <typename Match>
+bool snapshot_shows(int port, int w, int h, Match match) {
+    return wait_for([&] {
+        const std::string resp = http_request(port, "GET", "/snapshot.jpg");
+        const size_t hdr_end = resp.find("\r\n\r\n");
+        if (resp.find("200 OK") == std::string::npos || hdr_end == std::string::npos) return false;
+        const std::string body = resp.substr(hdr_end + 4);
+        CHECK(body.size() > 64 && body.starts_with("\xFF\xD8") && body.ends_with("\xFF\xD9"));
+        FrameRGB dec;
+        std::string err;
+        CHECK(decode_mjpeg_frame(nullptr, reinterpret_cast<const uint8_t*>(body.data()), body.size(), w, h, dec, err));
+        const uint8_t* row = dec.data.data() + static_cast<size_t>(h / 2) * w * 3;
+        return match(row + w / 8 * 3, row + w * 7 / 8 * 3);
+    });
+}
+
 // Invalid parameters, the largest size, and submitting while stopped
 void test_start_validation() {
     ObsServer server;
@@ -35,6 +65,7 @@ void test_start_validation() {
     CHECK(!worker.is_running());
     CHECK(!worker.start(&server, 0, 64, 80));
     CHECK(!worker.start(&server, 64, -1, 80));
+    CHECK(!worker.start(&server, -8, -8, 80));
     CHECK(!worker.start(&server, AsyncVideoWorker::kMaxFrameDim + 1, 64, 80));
     CHECK(!worker.start(&server, 64, AsyncVideoWorker::kMaxFrameDim + 1, 80));
     CHECK(!worker.is_running());
@@ -62,7 +93,10 @@ void test_bad_frames_are_not_published() {
     CHECK(worker.is_running());
     std::vector<uint8_t> undersized(10, 0);
     worker.submit(shared_frame(undersized, 64, 48), CropRect{0, 0, 64, 48});
+    std::vector<uint8_t> one_byte_short(64 * 48 * 3 - 1, 90);
+    worker.submit(shared_frame(one_byte_short, 64, 48), CropRect{0, 0, 64, 48});
     worker.submit(shared_frame(rgb, 0, 48), CropRect{0, 0, 64, 48});
+    worker.submit(shared_frame(rgb, 64, -4), CropRect{0, 0, 64, 48});
     std::vector<uint8_t> oversized_line(static_cast<size_t>(AsyncVideoWorker::kMaxFrameDim + 1) * 3, 200);
     worker.submit(shared_frame(oversized_line, AsyncVideoWorker::kMaxFrameDim + 1, 1),
                   CropRect{0, 0, AsyncVideoWorker::kMaxFrameDim + 1, 1});
@@ -76,18 +110,7 @@ void test_bad_frames_are_not_published() {
     }
     worker.submit(shared_frame(rgb, 64, 48), CropRect{0, 0, 64, 48});
 
-    // Wait briefly for snapshot to become available via HTTP
-    bool got_snap = false;
-    for (int i = 0; i < 40; ++i) {
-        const std::string resp = http_request(port, "GET", "/snapshot.jpg");
-        if (resp.find("200 OK") != std::string::npos &&
-            resp.find("Content-Type: image/jpeg") != std::string::npos) {
-            got_snap = true;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(got_snap);
+    CHECK(snapshot_arrives(port));
     CHECK(worker.encode_error_count() == 0);
 }
 
@@ -114,108 +137,23 @@ void test_crops_reach_the_snapshot() {
         }
     }
 
-    auto fetch_snapshot_rgb = [&](FrameRGB& decoded) -> bool {
-        for (int i = 0; i < 40; ++i) {
-            const std::string resp = http_request(port, "GET", "/snapshot.jpg");
-            const size_t hdr_end = resp.find("\r\n\r\n");
-            if (resp.find("200 OK") != std::string::npos && hdr_end != std::string::npos) {
-                const std::string body = resp.substr(hdr_end + 4);
-                std::string derr;
-                if (decode_mjpeg_frame(nullptr,
-                                       reinterpret_cast<const uint8_t*>(body.data()),
-                                       body.size(), 64, 48, decoded, derr)) {
-                    return true;
-                }
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return false;
-    };
-
-    // Exact identity full-frame fast path (sw == out_w && sh == out_h, crop == {0, 0, sw, sh})
-    // produces valid JPEG markers (SOI/EOI) and accurate decoded pixels
+    // The whole picture, without a copy
+    const auto red_and_blue = [](const uint8_t* left, const uint8_t* right) { return is_red(left) && is_blue(right); };
     worker.submit(shared_frame(two_tone, 64, 48), CropRect{0.0f, 0.0f, 64.0f, 48.0f});
-    bool matched_exact_identity = false;
-    for (int i = 0; i < 40; ++i) {
-        const std::string resp = http_request(port, "GET", "/snapshot.jpg");
-        const size_t hdr_end = resp.find("\r\n\r\n");
-        if (resp.find("200 OK") != std::string::npos && hdr_end != std::string::npos) {
-            const std::string body = resp.substr(hdr_end + 4);
-            CHECK(body.size() > 64 &&
-                  static_cast<uint8_t>(body[0]) == 0xFF &&
-                  static_cast<uint8_t>(body[1]) == 0xD8 &&
-                  static_cast<uint8_t>(body[body.size() - 2]) == 0xFF &&
-                  static_cast<uint8_t>(body[body.size() - 1]) == 0xD9);
-            FrameRGB dec;
-            std::string derr;
-            CHECK(decode_mjpeg_frame(nullptr,
-                                     reinterpret_cast<const uint8_t*>(body.data()),
-                                     body.size(), 64, 48, dec, derr));
-            const size_t left_px = (24 * 64 + 8) * 3;
-            const size_t right_px = (24 * 64 + 56) * 3;
-            if (dec.data[left_px + 0] > 180 && dec.data[left_px + 2] < 80 &&
-                dec.data[right_px + 2] > 180 && dec.data[right_px + 0] < 80) {
-                matched_exact_identity = true;
-                break;
-            }
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(matched_exact_identity);
+    CHECK(snapshot_shows(port, 64, 48, red_and_blue));
 
-    // Identity full-frame within 1e-3f epsilon
+    // Rounding errors of the crop still mean the whole picture
     worker.submit(shared_frame(two_tone, 64, 48), CropRect{0.0004f, -0.0004f, 63.9996f, 48.0004f});
-    FrameRGB id_frame;
-    bool matched_identity = false;
-    for (int i = 0; i < 40; ++i) {
-        if (fetch_snapshot_rgb(id_frame)) {
-            const size_t left_px = (24 * 64 + 8) * 3;
-            const size_t right_px = (24 * 64 + 56) * 3;
-            if (id_frame.data[left_px + 0] > 180 && id_frame.data[left_px + 2] < 80 &&
-                id_frame.data[right_px + 2] > 180 && id_frame.data[right_px + 0] < 80) {
-                matched_identity = true;
-                break;
-            }
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(matched_identity);
+    CHECK(snapshot_shows(port, 64, 48, red_and_blue));
 
-    // Non-identity right-half crop (blue across entire output frame)
+    // The right half is blue across the entire output frame
     worker.submit(shared_frame(two_tone, 64, 48), CropRect{32.0f, 0.0f, 32.0f, 48.0f});
-    FrameRGB crop_frame;
-    bool matched_crop = false;
-    for (int i = 0; i < 40; ++i) {
-        if (fetch_snapshot_rgb(crop_frame)) {
-            const size_t left_px = (24 * 64 + 8) * 3;
-            const size_t right_px = (24 * 64 + 56) * 3;
-            if (crop_frame.data[left_px + 2] > 180 && crop_frame.data[left_px + 0] < 80 &&
-                crop_frame.data[right_px + 2] > 180 && crop_frame.data[right_px + 0] < 80) {
-                matched_crop = true;
-                break;
-            }
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(matched_crop);
+    CHECK(snapshot_shows(port, 64, 48, [](const uint8_t* left, const uint8_t* right) { return is_blue(left) && is_blue(right); }));
 
-    // Non-finite crop safely falls through crop_and_resize_rgb clamp to full frame
+    // A non-finite crop falls back to the full frame
     worker.submit(shared_frame(two_tone, 64, 48),
                   CropRect{std::numeric_limits<float>::quiet_NaN(), 0.0f, 64.0f, 48.0f});
-    FrameRGB nan_frame;
-    bool matched_nan_fallback = false;
-    for (int i = 0; i < 40; ++i) {
-        if (fetch_snapshot_rgb(nan_frame)) {
-            const size_t left_px = (24 * 64 + 8) * 3;
-            const size_t right_px = (24 * 64 + 56) * 3;
-            if (nan_frame.data[left_px + 0] > 180 && nan_frame.data[right_px + 2] > 180) {
-                matched_nan_fallback = true;
-                break;
-            }
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(matched_nan_fallback);
+    CHECK(snapshot_shows(port, 64, 48, red_and_blue));
     CHECK(worker.encode_error_count() == 0);
 }
 
@@ -237,107 +175,12 @@ void test_first_frame_after_start() {
             solid[p + 2] = red ? 20 : 235;
         }
         worker.submit(shared_frame(solid, 32, 24), CropRect{0.0f, 0.0f, 32.0f, 24.0f});
-        bool delivered = false;
-        for (int poll = 0; poll < 40; ++poll) {
-            const std::string resp = http_request(port, "GET", "/snapshot.jpg");
-            const size_t hdr_end = resp.find("\r\n\r\n");
-            if (resp.find("200 OK") != std::string::npos && hdr_end != std::string::npos) {
-                const std::string body = resp.substr(hdr_end + 4);
-                FrameRGB dec;
-                std::string derr;
-                if (decode_mjpeg_frame(nullptr,
-                                       reinterpret_cast<const uint8_t*>(body.data()),
-                                       body.size(), 32, 24, dec, derr)) {
-                    const size_t center = (12 * 32 + 16) * 3;
-                    const bool matches = red
-                                             ? (dec.data[center + 0] > 180 && dec.data[center + 2] < 80)
-                                             : (dec.data[center + 2] > 180 && dec.data[center + 0] < 80);
-                    if (matches) {
-                        delivered = true;
-                        break;
-                    }
-                }
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        CHECK(delivered);
+        CHECK(snapshot_shows(port, 32, 24, [&](const uint8_t* left, const uint8_t* right) {
+            return red ? is_red(left) && is_red(right) : is_blue(left) && is_blue(right);
+        }));
         worker.stop();
         CHECK(!worker.is_running());
     }
-}
-
-void test_restarts() {
-    ObsServer server;
-    start_camera_server(server);
-    AsyncVideoWorker worker;
-    std::vector<uint8_t> rgb(64 * 48 * 3, 180);
-    for (int iter = 0; iter < 40; ++iter) {
-        CHECK(worker.start(&server, 32, 24, 80));
-        worker.submit(shared_frame(rgb, 64, 48), CropRect{0, 0, 64, 48});
-        worker.stop();
-        CHECK(!worker.is_running());
-    }
-}
-
-// Concurrent multi-thread submitters while running and across stop() (lock-order / TSan safety)
-void test_submitters_across_stop() {
-    ObsServer server;
-    start_camera_server(server);
-    AsyncVideoWorker worker;
-    std::vector<uint8_t> rgb(64 * 48 * 3, 180);
-    CHECK(worker.start(&server, 64, 48, 80));
-    std::atomic<bool> keep_submitting{true};
-    std::thread s1([&] {
-        while (keep_submitting.load(std::memory_order_relaxed)) {
-            worker.submit(shared_frame(rgb, 64, 48), CropRect{0, 0, 64, 48});
-        }
-    });
-    std::thread s2([&] {
-        while (keep_submitting.load(std::memory_order_relaxed)) {
-            worker.submit(shared_frame(rgb, 64, 48), CropRect{8, 8, 48, 32});
-        }
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    worker.stop();
-    keep_submitting.store(false, std::memory_order_relaxed);
-    s1.join();
-    s2.join();
-    CHECK(!worker.is_running());
-    CHECK(worker.encode_error_count() == 0);
-}
-
-void test_start_and_first_snapshot() {
-    ObsServer srv;
-    const int port = start_camera_server(srv);
-    AsyncVideoWorker worker;
-    CHECK(!worker.start(nullptr, 64, 48, 85));
-    CHECK(!worker.start(&srv, 0, 48, 85));
-    CHECK(!worker.start(&srv, 64, -1, 85));
-    CHECK(!worker.start(&srv, -8, -8, 85));
-    CHECK(!worker.is_running());
-
-    std::vector<uint8_t> valid_rgb(64 * 48 * 3, 160);
-    std::vector<uint8_t> undersized_rgb(64 * 48 * 3 - 1, 90);
-    worker.submit(shared_frame(valid_rgb, 64, 48), CropRect{0, 0, 64, 48});
-
-    CHECK(worker.start(&srv, 64, 48, 85));
-    CHECK(worker.is_running());
-    worker.submit(shared_frame(undersized_rgb, 64, 48), CropRect{0, 0, 64, 48});
-    worker.submit(shared_frame(valid_rgb, 0, 48), CropRect{0, 0, 64, 48});
-    worker.submit(shared_frame(valid_rgb, 64, -4), CropRect{0, 0, 64, 48});
-    worker.submit(shared_frame(valid_rgb, 64, 48), CropRect{0, 0, 64, 48});
-    bool snap_ok = false;
-    for (int i = 0; i < 40; ++i) {
-        const std::string resp = http_request(port, "GET", "/snapshot.jpg");
-        if (resp.find("200 OK") != std::string::npos &&
-            resp.find("Content-Type: image/jpeg") != std::string::npos) {
-            snap_ok = true;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(snap_ok);
-    CHECK(worker.encode_error_count() == 0);
 }
 
 void test_restarts_with_bad_frames() {
@@ -442,17 +285,7 @@ void test_submitters_across_restarts() {
     // Verify worker still cleanly starts and publishes after the stress run
     CHECK(worker.start(&srv, 64, 48, 85));
     worker.submit(shared_frame(valid_rgb, 64, 48), CropRect{0.0f, 0.0f, 64.0f, 48.0f});
-    bool post_stress_ok = false;
-    for (int i = 0; i < 40; ++i) {
-        const std::string resp = http_request(port, "GET", "/snapshot.jpg");
-        if (resp.find("200 OK") != std::string::npos &&
-            resp.find("Content-Type: image/jpeg") != std::string::npos) {
-            post_stress_ok = true;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(post_stress_ok);
+    CHECK(snapshot_arrives(port));
     worker.stop();
     CHECK(!worker.is_running());
     CHECK(worker.encode_error_count() == 0);
@@ -465,9 +298,6 @@ int main() {
     test_bad_frames_are_not_published();
     test_crops_reach_the_snapshot();
     test_first_frame_after_start();
-    test_restarts();
-    test_submitters_across_stop();
-    test_start_and_first_snapshot();
     test_restarts_with_bad_frames();
     test_submitters_across_many_stops();
     test_submitters_across_restarts();
