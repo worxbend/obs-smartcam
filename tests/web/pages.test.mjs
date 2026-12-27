@@ -1054,7 +1054,7 @@ test("/mask?preview=1 follows the pointer instead of the camera", async () => {
 
 test("compare_pages finds a changed constant, and nothing in equal pages", async () => {
   const options = { query: "shape=fluid" };
-  const changed = html.camera.replace(") * 0.22;", ") * 0.24;");
+  const changed = html.camera.replace("squash: 0.22,", "squash: 0.24,");
   assert.notEqual(changed, html.camera);
   assert.equal((await compareScene(html.camera, html.camera, options)).found, null);
   assert.match((await compareScene(html.camera, changed, options)).found, /^strong movement 0, call \d+:\n +old stage style clipPath/);

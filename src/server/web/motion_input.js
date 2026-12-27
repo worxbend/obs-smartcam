@@ -1,9 +1,10 @@
-// Movement of the person for the moving masks, as /api/framing/events reports it. Needs util.js.
+// Movement of the person for the moving masks, as /api/framing/events reports it. Needs util.js
+// and mask_engine.js.
 // Writes phys.rawVx, phys.rawVy and phys.rawEnergy, the input of the smoothed movement.
 function createMotionInput(phys, gain) {
   const MAX_SPEED = 1.5, MAX_ENERGY = 1.2;
   const STALE_MS = 450, FORGET_FACE_MS = 1000; // without an update
-  const FADE_RATE = 6.5, STILL = 0.001;
+  const STILL = 0.001;
   const FACE_SPEED = 1.4; // turns the speed of the face into about the same range as the app's motion
 
   let updatedAt = 0; // 0: no input
@@ -50,10 +51,7 @@ function createMotionInput(phys, gain) {
     // Lets the movement run out when the updates pause.
     fadeWhenStale(now, dt) {
       if (updatedAt === 0 || now - updatedAt <= STALE_MS) return;
-      const fade = Math.exp(-dt * FADE_RATE);
-      phys.rawVx *= fade;
-      phys.rawVy *= fade;
-      phys.rawEnergy *= fade;
+      fadeMotion(phys, dt);
       if (phys.rawEnergy < STILL && Math.abs(phys.rawVx) < STILL && Math.abs(phys.rawVy) < STILL) {
         phys.rawVx = 0;
         phys.rawVy = 0;
