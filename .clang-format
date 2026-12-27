@@ -1,0 +1,18 @@
+# Describes the code as it is: chosen because it changes the fewest lines, about 1%.
+# Line breaks are chosen by hand (ColumnLimit 0). Only changed lines are checked, see
+# scripts/check_format.sh. Do not reformat whole files: several of the differences are worse.
+BasedOnStyle: Google
+Standard: c++20
+IndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 0
+SortIncludes: Never
+IncludeBlocks: Preserve
+SpacesBeforeTrailingComments: 1
+DerivePointerAlignment: false
+PointerAlignment: Left
+AlignTrailingComments:
+  Kind: Leave
+AlwaysBreakBeforeMultilineStrings: false
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse

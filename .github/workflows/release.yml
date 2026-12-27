@@ -58,18 +58,26 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # check_format.sh compares with an earlier commit
 
       - name: Install LLVM 18 tools & headers
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-tidy-18 cmake ninja-build pkg-config libturbojpeg0-dev
+            clang-format-18 clang-tidy-18 cmake ninja-build pkg-config libturbojpeg0-dev
 
       # Configuring is enough, nothing is built. CMake fetches ncnn and checks its SHA-256.
       - name: Run clang-tidy
         run: |
           cmake -S . -B build-lint -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSMARTCAM_EMBED_MODELS=OFF
           git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy-18 -p build-lint --quiet
+
+      - name: Check the format of changed lines
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          LLVM_SUFFIX: "-18"
+        run: ./scripts/check_format.sh ${BASE:+"${BASE}"}
 
   build:
     name: Build & Verify (linux-${{ matrix.arch }})

@@ -4,6 +4,7 @@
 
 // Made by scripts/make_watermark_outlines.py; do not edit. Filled outlines, y down, written as: number of
 // contours, then for each its number of points and x,y pairs. Holes run the other way round.
+// clang-format off
 namespace ofe {
 
 // The penguin of the logo, in tenths of the SVG's units.

@@ -383,6 +383,9 @@ ctest --test-dir build --output-on-failure
 # Look for bugs (.clang-tidy); a configured build directory is enough
 cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 git ls-files 'src/*.cpp' | xargs -P "$(nproc)" -n 1 clang-tidy -p build --quiet
+
+# Check the format of the C++ lines changed since origin/main
+./scripts/check_format.sh
 ```
 
 ### Measure performance
