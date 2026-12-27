@@ -188,23 +188,21 @@
   // 4. Animated Emotion Gallery
   // ---------------------------------------------------------------------------
   const EMOTIONS = [
-    { name: "Happiness", aura: "radial-gradient(circle, #ffc31a, transparent 70%)", conf: "94%" },
-    { name: "Surprise", aura: "radial-gradient(circle, #f9d65c, transparent 70%)", conf: "91%" },
-    { name: "Anger", aura: "radial-gradient(circle, #f46d2f, transparent 70%)", conf: "88%" },
-    { name: "Sadness", aura: "radial-gradient(circle, #8accdc, transparent 70%)", conf: "89%" },
-    { name: "Fear", aura: "radial-gradient(circle, #efc9bf, transparent 70%)", conf: "86%" },
-    { name: "Disgust", aura: "radial-gradient(circle, #86b34c, transparent 70%)", conf: "84%" },
-    { name: "Contempt", aura: "radial-gradient(circle, #9696a0, transparent 70%)", conf: "82%" },
-    { name: "Neutral", aura: "radial-gradient(circle, #5590ad, transparent 70%)", conf: "96%" }
+    { name: "Happiness", conf: "94%" },
+    { name: "Surprise", conf: "91%" },
+    { name: "Anger", conf: "88%" },
+    { name: "Sadness", conf: "89%" },
+    { name: "Fear", conf: "86%" },
+    { name: "Disgust", conf: "84%" },
+    { name: "Contempt", conf: "82%" },
+    { name: "Neutral", conf: "96%" }
   ];
 
   const emotionHeroImg = document.getElementById("emotion-hero-img");
-  const emotionAura = document.getElementById("emotion-aura");
   const emotionNameEl = document.getElementById("emotion-name");
   const emotionConfEl = document.getElementById("emotion-conf");
   const emotionPill = document.getElementById("emotion-pill");
   const toggleLabelBtn = document.getElementById("toggle-label");
-  const toggleAuraBtn = document.getElementById("toggle-aura");
   const emotionCards = document.querySelectorAll(".emotion-card");
 
   function selectEmotion(name) {
@@ -216,7 +214,6 @@
       void emotionHeroImg.offsetWidth;
       emotionHeroImg.classList.add("pop");
     }
-    if (emotionAura) emotionAura.style.background = item.aura;
     if (emotionNameEl) emotionNameEl.textContent = item.name;
     if (emotionConfEl) emotionConfEl.textContent = item.conf;
     emotionCards.forEach((c) => {
@@ -233,13 +230,6 @@
       const on = toggleLabelBtn.classList.toggle("on");
       toggleLabelBtn.setAttribute("aria-pressed", on ? "true" : "false");
       emotionPill.style.opacity = on ? "1" : "0";
-    });
-  }
-  if (toggleAuraBtn && emotionAura) {
-    toggleAuraBtn.addEventListener("click", () => {
-      const on = toggleAuraBtn.classList.toggle("on");
-      toggleAuraBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      emotionAura.style.opacity = on ? "0.42" : "0";
     });
   }
   selectEmotion("Happiness");
@@ -1458,7 +1448,7 @@
         { key: "track", label: "track=1 (follow face)", type: "bool", def: true },
         { key: "framed", label: "framed=1 (align with /camera)", type: "bool", def: true },
         { key: "mirror", label: "mirror=1 (selfie flip)", type: "bool", def: true },
-        { key: "label", label: "label=1 (glass pill)", type: "bool", def: false },
+        { key: "label", label: "label=1 (name + confidence)", type: "bool", def: false },
         { key: "style", label: "style", type: "select", choices: ["", "unicode"], def: "" },
         { key: "debug", label: "debug=1 (preview 1–8, C cal)", type: "bool", def: false }
       ]
